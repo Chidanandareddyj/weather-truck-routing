@@ -1,0 +1,46 @@
+# Progress log
+
+Work-hour budget: 16h total. Internal submit target: Mon 7 Dec 2026, 11:00 PM IST. Hard limit: Tue 8 Dec 2026, ~2:00 AM IST.
+
+## Sat 5 Dec 2026 evening (IST) — start
+- Read AGENT_BUILD_PROMPT.md (Part A plan + Part B spec) in full.
+- Confirmed environment: Python 3.12.10, Node v24.13.1, npm 11.8.0, git 2.53.
+- Launched parallel subagents: (1) local-env exploration, (2) ORS/Open-Meteo/MapLibre web research, (3) risk-logic blueprint.
+- Risk blueprint received and adopted: half-open bands, higher-category-wins on shared boundaries, load rules as a wind-only floor with strict `>` thresholds, checkpoint merge rule `<1.0 mi`, sort-key rounding (miles 0.1 / avg-risk 0.01 / duration minutes), reasons grammar (`Wind 41.2 mph = High; load 42,000 lb > 40,000 lb → Severe`).
+- Launched parallel build agents: backend (Django, `backend/`) and frontend (React+MapLibre, `frontend/`) against the B7 API contract. Main agent owns integration, root files, deploy configs, tests pass verification.
+- Next: collect agent results, run backend pytest + frontend build/test, wire `.env` (needs ORS_API_KEY from Chidananda), live smoke test Chicago→Denver, README/DEPLOY, screenshots.
+
+Open items:
+- ORS_API_KEY not yet provided — backend/frontend build proceeds with mocked tests; live routing needs the key in `backend/.env`.
+- Hosted deploy (Vercel/Render) needs account logins; otherwise `DEPLOY.md` with click-by-click steps.
+- Do NOT submit questionnaire / contact anyone (per brief B0). Chidananda records Loom + submits.
+
+## Sat 5 Dec 2026 — verification & fixes pass (main agent, resumed session)
+- Verified inherited build: backend 78 tests green, frontend 26 tests green, production build green (291.5 KB JS gzipped). Found it uncommitted on `master` with no commits, no root README, no capture script.
+- Fixes: ruff unused import; `/api/geocode` invalid/out-of-range focus coords now 422 (was ValueError 500); heatmap `cell_deg` passthrough (corridor 0.5° cells were reported as 0.25°) + frontend sends corridor cell_deg; **synthetic demo scenarios now bypass the real-weather cache** (regression test added — previously cached real cells silently overrode windy/blizzard); heatmap request now carries `debug_weather_scenario`; slider label uses departure floored to the hour, matching server frames.
+- Added ESLint (flat config, typescript-eslint + react-hooks) — fixed 6 real issues it found (setState-in-effect, ref reads during render, useless assignments). `npm run lint` clean.
+- Backend now **81 tests** green, `ruff check` clean; frontend 27 tests + lint + strict build clean.
+- **Critical bug caught by the first capture run:** `formatLocalTime` passed `dayPeriod: '2-digit'` to `Intl.DateTimeFormat` → RangeError in Chrome → RouteCard render threw → whole app white-screened after every scored result. Unit tests never called `formatLocalTime`. Fixed (no dayPeriod option; en-US includes AM/PM) + regression tests (frontend now 27 tests). Wire sizes re-measured raw: `/score` @25 mi = 16,536 B gzip, @10 mi = 23,124 B gzip (earlier 75 KB / 138 KB figures were decompressed sizes).
+- Live smoke (no ORS key in env → OSRM demo fallback for routing; live Open-Meteo):
+  - Chicago → South Bend (~95 mi): 2 routes (OSRM alternatives cap), score 2.2 s.
+  - Chicago → Detroit: 2 routes, score 2.8 s, corridor 110 cells, frames 49×60 verified.
+  - Chicago → Denver: 2 routes, score 4.8 s cold / 1.7 s warm, 137,835 B gzipped @10 mi (102+113 checkpoints), owned miles sum = route distance (diff ≤ 0.005 mi), heatmap frames contain 0..3 (real) / 0..4 (short trip).
+  - Synthetic blizzard @45,000 lb: all checkpoints No Travel, ranked by no-travel miles — all-No-Travel banner path verified at API level.
+  - Recorded fixtures in `backend/trips/fixtures/` (Open-Meteo: start_hour works, snowfall unit `inch`; OSRM alternatives=3 → 2 routes for Chicago→Denver).
+- Added: root `README.md` (spec B12), `scripts/capture.ts` (Playwright screenshots/GIFs/perf), root `package.json` (capture tooling only), `Makefile`, CI now fails on ruff and runs frontend lint.
+- Launched two read-only audit subagents (backend vs B2/B5/B6/B7/B10; frontend vs B8) to catch remaining spec gaps; capture run in progress.
+- **Audits done; fixes applied.** Backend: dead-code removal (5 unused symbols), `simplify_for_display` no longer drops the destination point, OSRM fallback when ORS returns an empty list, shared weather retry budget across the `start_hour`→`forecast_days` fallback (≤2 retries/chunk total), empty weather series no longer cached, score/heatmap now emit `ALL_ROUTES_NO_TRAVEL` + `SYNTHETIC_DEMO_WEATHER` warnings, sub-mile trips keep the origin checkpoint, heatmap cell validation (range + max 2000), spur-fraction caching in candidate selection, provider string reflects actual contributors. New tests: weather timeout→504, geocode-not-found 404, real ORS 2004 payload parsing, spur rejection through selection, recommendation reason branches + rounding ties, synthetic-warning API test, heatmap cell validation. Backend: **92 tests** green, ruff clean.
+- Frontend audit fixes: **style-load race** (data-sync effects now depend on a style epoch — routes/heatmap/checkpoints no longer vanish when data arrives before `style.load` or after a basemap fallback); removed bogus `promoteId:'gid'` (features carry GeoJSON ids; feature-state works again); heatmap paints current hour immediately on data load (was flat Low-blue until first scrub); No Travel dashed layer no longer negated by a solid underlay (main layer filters cat 4 out; dashed layer respects selected/hover dimming; casing dims with route); selected route redrawn on top via its own layer; registry-based feature-state updates (no O(n) querySourceFeatures sweep per hover); selected route's checkpoints render larger; beyond-forecast checkpoints get a distinct ring layer; hover popup now closes on leave (sticky click popups stay); single scrub paint path (removed double paint; perf samples now measure only the paint call, gated to `?perf=1`); results header names the actually-recommended route; chip text WCAG AA (Low black 4.83:1, High navy 5.9:1 — white failed both); place fields validate on blur; heatmap failure shows a plain error + Retry and stale frames are cleared on re-score; backend warnings (incl. `STALE_WHILE_ERROR`) are displayed; legend shows full thresholds; route-card button no longer masks its metrics from screen readers; sub-10-mi values show tenths (no "0 mi" for >0); popup chip includes shape glyph; slider ticks show weekday at day boundaries; skip-link target focusable; `?demo=` gated by `VITE_DEBUG_SCENARIOS`. Frontend: **31 tests** green (palette/shape/contrast, opacity values, interval/boundaries strengthened), lint clean, build 292.4 KB JS gzipped.
+- First capture run exposed the style-load race (no lines on map) and the polluted perf measurement (p95 145 ms incl. rAF wait + double paint, swiftshader). Capture script hardened (per-section try/catch, incremental measurements, A/B-line popup scan) and re-running with all fixes.
+- **Two more MapLibre layer bugs found via live inspection** (dev-only `__truckMap` hook, tree-shaken in prod builds): (1) route-chip `addImage` passed 36×36 ImageData with `pixelRatio: 2` → "mismatched image size" thrown inside `style.load`, aborting ALL source/layer setup (basemap error fallback then repeated it). Fixed with true 2× canvas (72×72) + try/catch isolation in `drawIcons` + fallback only before style-ready. (2) Checkpoint layer used `feature-state` inside the `icon-size` *layout* expression → MapLibre rejected the whole layer. Replaced with a dedicated highlight symbol layer driven by filter; selected-route sizing now uses a plain `route_id` match. After these: routes/checkpoints/heatmap/chips all render, popup hunt succeeds, paint call measured 0.4–0.5 ms.
+- Work hours so far: ~3h of the 16h budget (incl. inherited subagent build time).
+
+## Sat 5 Dec 2026 — final capture + ship (main agent)
+- Final capture run: all screenshots (empty, form, loading, result, popup, card-hover, heatmap +12h, slider focus, validation error, blizzard No Travel, mobile, perf readout), both GIFs (`docs/slider-play.gif` 1.85 MB, `docs/card-hover.gif` 1.72 MB — tail-trimmed 8 s encodes; wall-clock marks proved unreliable against screencast timestamps), measurements: paint last 0.30 ms / p95 5.10 ms (44 samples, headless SwiftShader), **0 API requests during a full 0→48 h scrub**, popup found, synthetic + all-No-Travel banners verified, click→scored 9.2 s cold via OSRM demo fallback.
+- Mobile fixes: legend starts collapsed <768px; fit padding responsive (270px right inset only on wide maps).
+- Final verification: backend **92 tests** + ruff clean; frontend **31 tests** + ESLint clean + strict build clean (292.4 KB JS gzipped). Secrets scan clean.
+- Committed in logical commits; created public repo `Chidanandareddyj/weather-truck-routing` and pushed `main`.
+- Work hours: ~5–6h total across sessions (inherited build + verification/fix/capture passes), within the 16h budget.
+
+## Remaining (Chidananda)
+- ORS key → `backend/.env`; deploy per DEPLOY.md (Vercel + Render logins); Lighthouse on hosted URL; record Loom (script in AGENT_BUILD_PROMPT.md A10); submit questionnaire. Agent does NOT submit/contact anyone.

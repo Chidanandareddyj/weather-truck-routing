@@ -1,0 +1,32 @@
+# secrets / env
+.env
+.env.local
+backend/.env
+frontend/.env
+frontend/.env.local
+*.local
+
+# python
+.venv/
+backend/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# node
+node_modules/
+frontend/node_modules/
+docs/.capture-video/
+dist/
+frontend/dist/
+coverage/
+
+# local-only build spec (contains personal submission details; not shipped)
+AGENT_BUILD_PROMPT.md
+
+# misc
+.DS_Store
+Thumbs.db
+*.log

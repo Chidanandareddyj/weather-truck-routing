@@ -1,0 +1,304 @@
+/**
+ * Screenshot + GIF capture for the README / Loom (spec B8.12).
+ *
+ * Usage:
+ *   1. Start the backend (with or without an ORS key):
+ *        cd backend && python manage.py runserver 127.0.0.1:8000
+ *      For the synthetic No Travel shots, also set DEBUG_SCENARIOS=1.
+ *   2. Start the frontend:  cd frontend && npm run dev   (port 5173)
+ *      with VITE_DEBUG_SCENARIOS=1 for the demo-scenario picker.
+ *   3. From the repo root:  npm run capture
+ *      (installs nothing itself; see root package.json: playwright + tsx.
+ *       One-time browser download: npx playwright install chromium)
+ *
+ * Env: BASE_URL (default http://localhost:5173)
+ * Outputs: docs/screens/*.png, docs/screens/perf-measurements.json,
+ *          docs/slider-play.gif, docs/card-hover.gif (ffmpeg required for GIFs)
+ */
+import { chromium, type Page } from 'playwright';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const outDir = resolve(root, 'docs', 'screens');
+const videoDir = resolve(root, 'docs', '.capture-video');
+mkdirSync(outDir, { recursive: true });
+mkdirSync(videoDir, { recursive: true });
+
+const BASE = process.env.BASE_URL ?? 'http://localhost:5173';
+const measurements: Record<string, unknown> = {};
+
+async function shot(page: Page, name: string) {
+  const path = resolve(outDir, `${name}.png`);
+  try {
+    await page.screenshot({ path, timeout: 45_000 });
+  } catch {
+    // SwiftShader + video recording can stall Playwright's screenshot path;
+    // fall back to a raw CDP capture, and never let one shot kill the run.
+    try {
+      const cdp = await page.context().newCDPSession(page);
+      const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      writeFileSync(path, Buffer.from(data, 'base64'));
+      await cdp.detach();
+    } catch (err) {
+      console.warn(`shot ${name} FAILED:`, String(err).slice(0, 200));
+      return;
+    }
+  }
+  console.log(`shot ${path}`);
+}
+
+function saveMeasurements() {
+  writeFileSync(resolve(outDir, 'perf-measurements.json'), JSON.stringify(measurements, null, 2));
+}
+
+async function setSlider(page: Page, hour: number) {
+  await page.evaluate((h: number) => {
+    const el = document.querySelector<HTMLInputElement>('input.fc-slider');
+    if (!el) throw new Error('slider not found');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+    setter?.call(el, String(h));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }, hour);
+}
+
+async function fillExampleAndSubmit(page: Page) {
+  await page.getByRole('button', { name: /Try example trip/i }).first().click();
+  await page.getByRole('button', { name: /Find safest route/i }).click();
+  await page.locator('.route-card').first().waitFor({ state: 'visible', timeout: 180_000 });
+  // heatmap frames load after scoring; wait for the slider to enable
+  await page.locator('input.fc-slider:not([disabled])').first().waitFor({ timeout: 120_000 });
+}
+
+/**
+ * Encode a trimmed GIF segment (spec: <=10s, <4MB). Tries progressively
+ * smaller encodes until the size budget is met.
+ */
+async function webmToGif(webm: string, gif: string, tailSec = 8) {
+  if (!existsSync(webm)) return;
+  const { statSync } = await import('node:fs');
+  // Tail-based trim: interactions happen at the end of each recording, and
+  // screencast timestamps don't map reliably to wall-clock marks.
+  const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', webm], { encoding: 'utf8' });
+  const duration = parseFloat((probe.stdout ?? '').trim());
+  const trimStartSec = Number.isFinite(duration) ? Math.max(0, duration - tailSec) : 0;
+  const trimDurSec = tailSec;
+  const attempts: Array<[number, number]> = [[10, 720], [8, 560], [6, 440]];
+  for (const [fps, width] of attempts) {
+    // Single-pass palette filtergraph with in-filter trim (no temp palette
+    // file, no input seeking — both proved fragile on Playwright WebMs).
+    const trim = `trim=start=${trimStartSec.toFixed(2)}:duration=${trimDurSec.toFixed(2)},setpts=PTS-STARTPTS,`;
+    const graph =
+      `[0:v]fps=${fps},${trim}scale=${width}:-1:flags=lanczos,split[a][b];` +
+      `[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer[out]`;
+    const conv = spawnSync('ffmpeg', ['-y', '-i', webm, '-filter_complex', graph, '-map', '[out]', gif], { encoding: 'utf8' });
+    if (conv.status !== 0) { console.warn('gif convert failed', conv.stderr?.slice(-800)); return; }
+    const bytes = statSync(gif).size;
+    console.log(`gif ${gif} ${(bytes / 1024 / 1024).toFixed(2)} MB (fps=${fps}, w=${width}, trim=${trimStartSec.toFixed(1)}s+${(trimDurSec ?? 0).toFixed(1)}s)`);
+    if (bytes <= 4 * 1024 * 1024) return;
+  }
+}
+
+async function main() {
+  const browser = await chromium.launch({
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+  });
+
+  // ---- desktop: empty, form, loading, result, heatmap, popup, hover, perf
+  const ctx = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    recordVideo: { dir: resolve(videoDir, 'hover'), width: 1440, height: 900 },
+  });
+  const page = await ctx.newPage();
+  const apiRequestsAfterHeatmap: string[] = [];
+  let heatmapLoaded = false;
+  page.on('request', (req) => {
+    if (heatmapLoaded && req.url().includes('/api/')) apiRequestsAfterHeatmap.push(req.url());
+  });
+
+  await page.goto(`${BASE}/?perf=1`, { waitUntil: 'domcontentloaded' });
+  await page.locator('.map-canvas').waitFor({ state: 'visible', timeout: 60_000 });
+  await page.waitForTimeout(2500); // let basemap tiles paint
+  await shot(page, '01-empty-state');
+
+  // validation-error shot: submit with empty fields first (before example)
+  await page.getByRole('button', { name: /Find safest route/i }).click();
+  await page.waitForTimeout(600);
+  await shot(page, '08-error-validation');
+
+  await page.getByRole('button', { name: /Try example trip/i }).first().click();
+  await page.waitForTimeout(400);
+  await shot(page, '02-form-filled');
+
+  const t0 = Date.now();
+  await page.getByRole('button', { name: /Find safest route/i }).click();
+  await page.waitForTimeout(500);
+  await shot(page, '03-loading').catch(() => undefined); // best effort; may already be scored (warm cache)
+  await page.locator('.route-card').first().waitFor({ timeout: 180_000 });
+  await page.locator('input.fc-slider:not([disabled])').first().waitFor({ timeout: 120_000 });
+  measurements.clickToScoredMs = Date.now() - t0;
+  heatmapLoaded = true;
+  await page.waitForTimeout(2500);
+  await shot(page, '04-result');
+
+  // card hover -> route highlight (recorded for GIF)
+  const cards = page.locator('.route-card');
+  const n = await cards.count();
+  for (let i = 0; i < n; i++) {
+    await cards.nth(i).hover();
+    await page.waitForTimeout(1100);
+  }
+  await cards.first().hover();
+  await page.waitForTimeout(600);
+  await shot(page, '06-card-hover');
+
+  // heatmap at a later hour + slider focus ring, and scrub perf measurement
+  await setSlider(page, 12);
+  await page.waitForTimeout(700);
+  await shot(page, '07-heatmap-hour12');
+  await page.locator('input.fc-slider').focus();
+  await shot(page, '07b-slider-focus');
+  await setSlider(page, 0);
+  await page.waitForTimeout(300);
+  const sliderStart = Date.now();
+  // Step slowly enough that each hour actually paints (fast dispatching
+  // coalesces through the rAF-throttled handler into a single sample).
+  for (let h = 1; h <= 48; h++) {
+    await setSlider(page, h);
+    await page.waitForTimeout(120);
+  }
+  await page.waitForTimeout(600);
+  measurements.scrub48HoursMs = Date.now() - sliderStart;
+  const perfBox = await page.locator('.perf-box').innerText().catch(() => '');
+  measurements.perfBoxAfterScrub = perfBox;
+  measurements.apiRequestsDuringScrub = apiRequestsAfterHeatmap.length;
+  console.log('perf box:', perfBox.replace(/\n/g, ' | '));
+  console.log('api requests during scrub:', apiRequestsAfterHeatmap.length);
+  await shot(page, '13-perf-readout');
+  saveMeasurements();
+
+  // checkpoint popup: scan hovers along the A->B marker line (the fitted
+  // route runs roughly between them), then a finer grid fallback.
+  const canvas = page.locator('.map-canvas');
+  const box = await canvas.boundingBox();
+  let popupFound = false;
+  const markers = page.locator('.ab-marker');
+  if ((await markers.count()) >= 2 && box) {
+    const a = await markers.nth(0).boundingBox();
+    const b = await markers.nth(1).boundingBox();
+    if (a && b) {
+      const ax = a.x + a.width / 2, ay = a.y + a.height / 2;
+      const bx = b.x + b.width / 2, by = b.y + b.height / 2;
+      scan: for (let i = 4; i <= 56; i++) {
+        for (const off of [0, -14, 14, -30, 30]) {
+          await page.mouse.move(ax + ((bx - ax) * i) / 60, ay + ((by - ay) * i) / 60 + off);
+          await page.waitForTimeout(180); // popup has an 80ms hover delay
+          if (await page.locator('.maplibregl-popup').count()) { popupFound = true; break scan; }
+        }
+      }
+    }
+  }
+  if (!popupFound && box) {
+    outer: for (let fy = 0.3; fy <= 0.7; fy += 0.03) {
+      for (let fx = 0.25; fx <= 0.78; fx += 0.03) {
+        await page.mouse.move(box.x + box.width * fx, box.y + box.height * fy);
+        await page.waitForTimeout(150);
+        if (await page.locator('.maplibregl-popup').count()) { popupFound = true; break outer; }
+      }
+    }
+  }
+  measurements.checkpointPopupFound = popupFound;
+  if (popupFound) {
+    await page.waitForTimeout(400);
+    await shot(page, '05-checkpoint-popup');
+  } else {
+    console.warn('checkpoint popup not found by grid search (see README note)');
+  }
+  await ctx.close();
+
+  // GIF 1: slider Play — trimmed to just the playback window (<=10s, <4MB)
+  const runId = String(Date.now());
+  const ctxPlay = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    recordVideo: { dir: resolve(videoDir, `play-${runId}`), width: 1440, height: 900 },
+  });
+  const pagePlay = await ctxPlay.newPage();
+  await pagePlay.goto(BASE, { waitUntil: 'domcontentloaded' });
+  await pagePlay.locator('.map-canvas').waitFor({ timeout: 60_000 });
+  await fillExampleAndSubmit(pagePlay);
+  await pagePlay.waitForTimeout(1500);
+  await pagePlay.getByRole('button', { name: /Play forecast/i }).click();
+  await pagePlay.waitForTimeout(6000);
+  await pagePlay.getByRole('button', { name: /Pause forecast/i }).click().catch(() => undefined);
+  const video1 = pagePlay.video();
+  await ctxPlay.close();
+  if (video1) await webmToGif(await video1.path(), resolve(root, 'docs', 'slider-play.gif'), 8.5);
+
+  // GIF 2: card hover <-> map highlight (dedicated short recording, trimmed)
+  const ctxHover = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    recordVideo: { dir: resolve(videoDir, `hover-${runId}`), width: 1440, height: 900 },
+  });
+  const pageHover = await ctxHover.newPage();
+  await pageHover.goto(BASE, { waitUntil: 'domcontentloaded' });
+  await pageHover.locator('.map-canvas').waitFor({ timeout: 60_000 });
+  await fillExampleAndSubmit(pageHover);
+  await pageHover.waitForTimeout(2000);
+  const hoverCards = pageHover.locator('.route-card');
+  const nh = await hoverCards.count();
+  for (let i = 0; i < nh; i++) {
+    await hoverCards.nth(i).hover();
+    await pageHover.waitForTimeout(1300);
+  }
+  const video2 = pageHover.video();
+  await ctxHover.close();
+  if (video2) await webmToGif(await video2.path(), resolve(root, 'docs', 'card-hover.gif'), 8);
+
+  // ---- synthetic blizzard: No Travel banner (needs DEBUG_SCENARIOS=1 backend)
+  try {
+    const ctxB = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const pageB = await ctxB.newPage();
+    await pageB.goto(`${BASE}/?demo=blizzard`, { waitUntil: 'domcontentloaded' });
+    await pageB.locator('.map-canvas').waitFor({ timeout: 60_000 });
+    await pageB.waitForTimeout(1500);
+    const banner = await pageB.locator('text=SYNTHETIC DEMO WEATHER').count();
+    measurements.syntheticBannerVisible = banner > 0;
+    await fillExampleAndSubmit(pageB);
+    await pageB.waitForTimeout(2500);
+    await shot(pageB, '09-notravel-blizzard');
+    measurements.noTravelBannerVisible = await pageB.locator('text=No route is clear').count() > 0;
+    await ctxB.close();
+  } catch (err) {
+    console.warn('blizzard section failed:', String(err).slice(0, 300));
+    measurements.blizzardSectionError = String(err).slice(0, 300);
+  }
+  saveMeasurements();
+
+  // ---- mobile result
+  try {
+    const ctxM = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+    const pageM = await ctxM.newPage();
+    await pageM.goto(BASE, { waitUntil: 'domcontentloaded' });
+    await pageM.locator('.map-canvas').waitFor({ timeout: 60_000 });
+    await fillExampleAndSubmit(pageM);
+    await pageM.waitForTimeout(2500);
+    await shot(pageM, '10-mobile-result');
+    await ctxM.close();
+  } catch (err) {
+    console.warn('mobile section failed:', String(err).slice(0, 300));
+    measurements.mobileSectionError = String(err).slice(0, 300);
+  }
+
+  await browser.close();
+  saveMeasurements();
+  console.log('measurements:', JSON.stringify(measurements, null, 2));
+  console.log('done ->', outDir);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

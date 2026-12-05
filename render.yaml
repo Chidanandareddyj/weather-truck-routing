@@ -1,0 +1,25 @@
+# Render blueprint for the Django backend.
+# Create via Render dashboard -> New -> Blueprint, or manually create a Web Service
+# with the settings below. See DEPLOY.md.
+services:
+  - type: web
+    name: weather-truck-routing-api
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn config.wsgi --workers 1 --threads 8 --bind 0.0.0.0:$PORT
+    healthCheckPath: /api/health
+    plan: free
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DEBUG
+        value: "0"
+      - key: ORS_API_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: MAPBOX_TOKEN
+        sync: false

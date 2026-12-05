@@ -1,0 +1,9 @@
+{
+  "clickToScoredMs": 9175,
+  "scrub48HoursMs": 13617,
+  "perfBoxAfterScrub": "slider paint last 0.30 ms\np95 5.10 ms (44 samples)",
+  "apiRequestsDuringScrub": 0,
+  "checkpointPopupFound": true,
+  "syntheticBannerVisible": true,
+  "noTravelBannerVisible": true
+}

@@ -1,0 +1,13 @@
+{
+  "name": "weather-truck-routing",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Root tooling only (screenshot capture). The app lives in frontend/ and backend/.",
+  "scripts": {
+    "capture": "tsx scripts/capture.ts"
+  },
+  "devDependencies": {
+    "playwright": "^1.49.0",
+    "tsx": "^4.19.0"
+  }
+}
