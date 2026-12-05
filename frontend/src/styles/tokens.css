@@ -1,0 +1,38 @@
+/* Design tokens — single source of truth for color, radius, shadow. */
+:root {
+  --panel: #f7f8fa;
+  --panel-card: #ffffff;
+  --text: #1b2733;
+  --text-muted: #54626f;
+  --accent: #12263a;
+  --accent-text: #ffffff;
+  --border: #d8dee6;
+  --border-strong: #aebccb;
+  --danger-bg: #fdf0f0;
+  --danger-border: #e3a3a3;
+  --danger-text: #8f1d23;
+
+  --risk-0: #2c7fb8; /* Low */
+  --risk-1: #fec44f; /* Moderate */
+  --risk-2: #f58220; /* High */
+  --risk-3: #c0262d; /* Severe */
+  --risk-4: #2b1b4d; /* No Travel */
+
+  --route-gray: #7a8794;
+  --focus-ring: #12263a;
+
+  --radius: 10px;
+  --radius-sm: 6px;
+  --shadow-card: 0 1px 2px rgba(18, 38, 58, 0.08), 0 4px 14px rgba(18, 38, 58, 0.07);
+  --shadow-pop: 0 6px 24px rgba(18, 38, 58, 0.22);
+
+  --header-h: 56px;
+  --panel-w: 420px;
+  --tap-min: 44px;
+}
+
+@media (max-width: 1023px) {
+  :root {
+    --panel-w: 360px;
+  }
+}
