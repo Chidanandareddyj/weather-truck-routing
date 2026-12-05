@@ -1,0 +1,11 @@
+# Ruff: pragmatic profile for this codebase. Datetime UTC alias (UP017),
+# blind-except (BLE001) and a few style rules are intentionally relaxed;
+# correctness/pyflakes (F) and import order (I) remain enforced.
+target-version = "py312"
+line-length = 120
+
+[lint]
+ignore = ["UP017", "BLE001", "S110", "S112", "RUF012", "RUF046", "RUF007", "RUF059", "RUF034"]
+
+[lint.per-file-ignores]
+"trips/tests/**" = ["UP017"]
