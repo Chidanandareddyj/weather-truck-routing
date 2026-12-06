@@ -1,8 +1,9 @@
 // Risk category mapping. Backend may send labels ("Low", "No Travel", ...)
 // or numbers 0-4; everything downstream uses the numeric index 0-4.
 // Colors mirror tokens.css --risk-0..4 (and src/lib/mapColors.ts RISK_HEX).
-// chipText is --bg (#0A0E13) on every level: WCAG ratios vs the palette are
+// chipText is the --bg token on every level: WCAG ratios vs the palette are
 // 8.01 / 10.60 / 7.58 / 4.94 / 4.76 :1 (all >= 4.5:1 AA); white fails all five.
+import { RISK_HEX, RISK_TEXT_HEX } from './mapColors';
 
 export type CategoryIndex = 0 | 1 | 2 | 3 | 4;
 
@@ -21,51 +22,51 @@ export const CATEGORIES: CategoryDef[] = [
   {
     index: 0,
     label: 'Low',
-    color: '#3FB8AF',
+    color: RISK_HEX[0],
     shape: 'circle',
     lineWidth: 4,
     dashed: false,
-    chipText: '#0A0E13',
+    chipText: RISK_TEXT_HEX[0],
     thresholdWords: 'Wind <25 mph · Rain <0.10 in/hr · Snow <0.5 in/hr',
   },
   {
     index: 1,
     label: 'Moderate',
-    color: '#E9B949',
+    color: RISK_HEX[1],
     shape: 'square',
     lineWidth: 4,
     dashed: false,
-    chipText: '#0A0E13',
+    chipText: RISK_TEXT_HEX[0],
     thresholdWords: 'Wind 25–34 mph · Rain 0.10–0.25 · Snow 0.5–1.0',
   },
   {
     index: 2,
     label: 'High',
-    color: '#F2862B',
+    color: RISK_HEX[2],
     shape: 'diamond',
     lineWidth: 5,
     dashed: false,
-    chipText: '#0A0E13',
+    chipText: RISK_TEXT_HEX[0],
     thresholdWords: 'Wind 35–44 · Rain 0.25–0.50 · Snow 1.0–2.0, or heavy-load rule',
   },
   {
     index: 3,
     label: 'Severe',
-    color: '#E5484D',
+    color: RISK_HEX[3],
     shape: 'triangle',
     lineWidth: 6,
     dashed: false,
-    chipText: '#0A0E13',
+    chipText: RISK_TEXT_HEX[0],
     thresholdWords: 'Wind 45–54 · Rain 0.50–1.00 · Snow 2.0–3.0',
   },
   {
     index: 4,
     label: 'No Travel',
-    color: '#C93FD6',
+    color: RISK_HEX[4],
     shape: 'octagon-x',
     lineWidth: 6,
     dashed: true,
-    chipText: '#0A0E13',
+    chipText: RISK_TEXT_HEX[0],
     thresholdWords: 'Wind ≥55 · Rain >1.00 · Snow >3.0, or load rule',
   },
 ];
