@@ -1756,10 +1756,13 @@ input.fc-slider:disabled {
   .dock-readout {
     flex: 1 1 110px;
     min-width: 0;
-    font-size: 13px;
+    font-size: 12px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .dock-speed button {
+    padding-inline: 6px;
   }
   .dock-offset {
     display: none;

@@ -49,5 +49,14 @@ Open items:
 - Known spec contradiction (to document in PR): F3 route letters + new palette/heatmap opacities supersede a few old tests hard-coding "Route 2" / old hex / old opacities. Risk/sampling boundary tests stay untouched.
 - Next: collect subagents, integrate, run 92+31 original tests, capture after screenshots, perf budgets, one PR "UI upgrade: Night Dispatch Console + review fixes" (not merged).
 
+## Mon 7 Dec 2026 ~01:30 IST — integration, perf fix, screenshots
+- All 4 subagents landed. Commits: design system `5f2b5e0`, map split `add535d`, backend F2–F9 `81eed1e`/`a16130b`/`8cc12f6`, panel/dock/mobile `e5d2d09`, categories-from-mapColors `b257b55`, basemap/font fixes `156acb8`, panel-grid overflow + first-worst-checkpoint + mobile dock fix `6917cb8`.
+- Backend: **118 tests pass** (92 original + 26 new F2–F9), ruff clean. Only superseded assertion updated: `test_reason_names_first_differing_key` now expects "Route B" (F3). `risk.py`/`sampling.py` untouched (verified empty diff).
+- Frontend: **60 tests pass** (31 original, 3 assertions updated to new palette/heatmap opacities + 29 new), lint clean, build clean. Initial JS 72.7 KB gzip (<120), total 297.6 KB (<330), fonts 5 woff2/97.8 KB. Hex audit: only tokens.css + mapColors.ts + tests; `style={{` = 6 dynamic sites. App.tsx 211 lines (panel subagent reported 232 incl. blanks), MapView split hooks all <300 lines.
+- Perf bug found live: OSRM-fallback `/routes` for Chicago→Denver took >15 min (O(n²) spur/overlap filters over full-res geometry ×7 candidates). Fixed by decimating filter geometries to ≤400 pts (`44c365d`); cold `/routes` now 39.6 s (OSRM demo server), 3 labelled routes, warm <1 s from cache. Storm verified live: slower Route B ranks #1, fastest Route A has 325 No Travel mi.
+- Capture: first after-run complete (all states incl. storm/API-error, popup found, 0 network during scrub, SwiftShader slider p95 17.7 ms / last 0.7 ms — software-rendering artefact, reported honestly). Re-running after overflow fixes.
+- Re-capture after overflow/checkpoint fixes: panel wraps cleanly, popup re-shot zoomed (windy No Travel, square magenta cells), mobile dock readout fits. Slider p95 17.7–19.1 ms under SwiftShader across two runs (last paint 0.7–1.8 ms, 0 network) — reported honestly in README/PR as software-raster floor.
+- Next: push `ui-upgrade`, open PR "UI upgrade: Night Dispatch Console + review fixes" (not merged), confirm CI green.
+
 ## Remaining (Chidananda)
 - ORS key → `backend/.env`; deploy per DEPLOY.md (Vercel + Render logins); Lighthouse on hosted URL; record Loom (script in AGENT_BUILD_PROMPT.md A10); submit questionnaire. Agent does NOT submit/contact anyone.

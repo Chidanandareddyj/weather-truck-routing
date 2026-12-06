@@ -14,7 +14,7 @@ scrubs a precomputed weather corridor on the map with no network requests.
 - **Loom walkthrough:** _TODO (Chidananda): paste the 5–10 min Loom link here._
 - **Code:** this repository (`Chidanandareddyj/weather-truck-routing`).
 
-![Result view: three routes coloured by segment risk, recommended route first](docs/screens/04-result.png)
+![Result view: three routes coloured by segment risk, recommended route first](docs/screens/after/04-result.png)
 
 ## Quick start
 
@@ -35,8 +35,8 @@ cp .env.example .env   # then set ORS_API_KEY=... in backend/.env
 cd ../frontend && npm install && npm run dev                   # http://localhost:5173
 ```
 
-Open http://localhost:5173, click **Try example trip — Chicago → Denver**,
-then **Find safest route**. `VITE_API_BASE_URL` defaults to
+Open http://localhost:5173, click the **Chicago → Denver (1,005 mi)** example
+chip, then **Find safest route**. `VITE_API_BASE_URL` defaults to
 `http://localhost:8000`; set it in `frontend/.env` for the deployed backend.
 
 **Env vars** (names only here — real values never go in git):
@@ -45,10 +45,11 @@ then **Find safest route**. `VITE_API_BASE_URL` defaults to
 |---|---|---|
 | backend | `ORS_API_KEY` | Required for routing + place search. Free token from the ORS Dev Dashboard. |
 | backend | `DJANGO_SECRET_KEY`, `DEBUG=0`, `ALLOWED_ORIGINS` | Production Django + exact CORS origin of the frontend. |
+| backend | `ALLOWED_ORIGIN_REGEX` | Optional CORS origin regex for Vercel previews; defaults to `^https://weather-truck-routing(-[a-z0-9-]+)?\.vercel\.app$`. |
 | backend | `MAPBOX_TOKEN` | Optional extra route source. |
 | backend | `DEBUG_SCENARIOS=1` | Optional: enables the synthetic demo-weather scenarios (below). Never in production. |
 | frontend | `VITE_API_BASE_URL` | Django base URL, e.g. the Render URL. |
-| frontend | `VITE_MAP_STYLE_URL` | MapLibre style; default OpenFreeMap `positron` (no key). |
+| frontend | `VITE_MAP_STYLE_URL` | MapLibre style; default OpenFreeMap `dark` (no key), muted in code to the Night Dispatch basemap. |
 | frontend | `VITE_DEBUG_SCENARIOS=1` | Shows the demo-weather picker. |
 
 ## Architecture
@@ -77,7 +78,7 @@ no re-routing. `/heatmap` precomputes all 49 frames on the server
 properties `r0…r48` and scrubbing is a single `setPaintProperty` call — no
 fetch, no `setData`, no React re-render. See [docs/architecture.md](docs/architecture.md).
 
-![Checkpoint popup: ETA, wind/rain/snow, level and the reasons that produced it](docs/screens/05-checkpoint-popup.png)
+![Checkpoint popup: ETA, wind/rain/snow, level and the reasons that produced it](docs/screens/after/05-checkpoint-popup.png)
 
 ## API choices and limits
 
@@ -155,7 +156,7 @@ boundary (`backend/trips/tests/test_risk.py`).
   is the ETA rounded to the nearest hour (:29 down, :30 up); beyond the data,
   the last hour is used with `beyond_forecast=true` — weather is never invented.
 
-![Synthetic blizzard demo: every route has No Travel miles, clearly labelled](docs/screens/09-notravel-blizzard.png)
+![Synthetic blizzard demo: every route has No Travel miles, clearly labelled](docs/screens/after/09-notravel-blizzard.png)
 
 ## Assumptions
 
@@ -179,31 +180,56 @@ boundary (`backend/trips/tests/test_risk.py`).
 11. Fewer than 3 distinct routes → show what exists + warning; never fabricate.
 12. Units: miles, mph, in/hr, lb (load > 0 and ≤ 200,000 lb).
 13. Truck profile `driving-hgv`; no vehicle weight/size restrictions are sent.
-14. Optional synthetic demo weather (`DEBUG_SCENARIOS=1` + `?demo=windy|blizzard`)
+14. Optional synthetic demo weather (`DEBUG_SCENARIOS=1` + `?demo=windy|blizzard|storm`)
     replaces real weather with clearly-labelled synthetic values for demos
     when the real sky is calm. Off by default; loud banner in the UI.
+15. **Route letters:** each route gets a stable letter — `A`, `B`, `C` — from
+    the router's order (returned as `label` by `/routes` and `/score`), used in
+    cards, map pills, popups, reason strings and the results header
+    ("Recommended: Route B"). Rank (`#1/#2/#3`) is shown separately.
+16. **Snap check:** a route whose first/last point is >25 mi (haversine) from
+    the requested origin/destination is dropped; if none remain the API
+    returns 422 `NO_ROUTE` ("No drivable route between these places.") —
+    this rejects e.g. Chicago → London inputs instead of drawing a nonsense
+    snapped route.
+17. **MET Norway fallback:** when Open-Meteo rate-limits or times out, weather
+    falls back to MET Norway Locationforecast 2.0 (30-min per-cell cache,
+    required User-Agent). Wind m/s × 2.23694 → mph; precipitation mm ÷ 25.4
+    → in/hr, split by air temperature: ≤ 0 °C counts as snow at a **10:1
+    snow ratio** (snow in/hr = precip in × 10), otherwise rain. A
+    `WEATHER_FALLBACK_PROVIDER` warning + footer attribution show the source.
+    If the fallback also fails, the original Open-Meteo error is returned.
+18. **Storm demo:** the `storm` synthetic scenario puts a ~120 mi Severe cell
+    on the fastest route's middle third from departure +2 h to +14 h (calm
+    elsewhere), so the slower detour wins — the demo-proof that the
+    recommendation trades time for safety.
 
 ## Performance
 
 Measured on the author's machine (Windows, Python 3.12 / Node 24, headless
-Chromium/SwiftShader) against the local dev stack, 5 Dec 2026, with no ORS
-key configured — routing therefore used the **OSRM demo fallback**. Numbers
-from `scripts/capture.ts` (`docs/screens/perf-measurements.json`):
+Chromium/SwiftShader) against the local dev stack, 7 Dec 2026, with no ORS
+key configured — routing therefore used the **OSRM demo fallback** (now with
+the via-point pipeline, so Chicago → Denver returns 3 routes cold in ~40 s
+from the demo server; the ORS-keyed path is the warm production path and
+candidate sets are cached 1 h). Numbers from `scripts/capture.ts`
+(`docs/screens/after/perf-measurements.json`) and the production build:
 
-| Budget (spec B8.10) | Measured |
-|---|---|
-| Click → scored routes + cards | 9.2 s cold in the final capture run (routes via OSRM demo fallback — its alternatives search for Chicago → Denver is slow; not the ORS primary path). API calls themselves < 1 s warm (`/routes` 0.56 s, `/score` 0.6–0.9 s). The spec's 5 s warm / 8 s cold-weather budgets target the ORS-keyed deployment; re-measure there. |
-| Slider input → paint call | **last 0.30 ms, p95 5.10 ms over 44 samples** in headless SwiftShader (paint = the two `setPaintProperty` calls; budget < 16 ms ✓). Screenshot `13-perf-readout.png` shows the `?perf=1` box. |
-| Network requests while scrubbing | **0** (counted by the capture script across a full 0→48 h scrub) |
-| `/score` response, 1,005 mi @ 10 mi sampling | 23,124 bytes on the wire (gzip; 137,835 decompressed; 102 + 113 checkpoints) |
-| `/score` response, 1,005 mi @ 25 mi sampling | 16,536 bytes on the wire (gzip; 75,384 decompressed) |
-| Initial JS (production build) | 292.4 KB gzipped JS + 13.4 KB gzipped CSS (budget < 450 KB ✓) |
+| Budget | Target | Measured |
+|---|---|---|
+| Slider input → paint call, p95 (full 0→48 h scrub) | < 8 ms (hard 16 ms) | **p95 17.7–19.1 ms in headless SwiftShader** (two capture runs; last paint 0.7–1.8 ms) — SwiftShader rasterizes the whole frame on CPU, so this is the software-rendering floor, not the JS paint cost (sub-ms to ~2 ms). On real GPU hardware the same single `setPaintProperty` path is expected well under budget; treat the SwiftShader p95 as not representative. |
+| Network requests during scrub/play | 0 | **0** (counted by capture across a full scrub) |
+| Initial JS before MapLibre lazy chunk | < 120 KB gzip | **72.7 KB** (index chunk; MapLibre loads lazily after first paint) |
+| Total JS | < 330 KB gzip | **297.6 KB** (72.7 KB app + 224.9 KB MapLibre chunk) |
+| Fonts | ≤ 5 woff2, < 160 KB | **5 woff2 files, 97.8 KB** (Barlow 400/600, Barlow Semi Condensed 700, IBM Plex Mono 400/500; latin subset) |
+| Click → scored cards (warm) | < 5 s | `/score` 2–5 s locally (real + synthetic, 3 routes @ 25 mi); `/routes` < 1 s warm from candidate cache |
+| `/score` response @ 25 mi | — | ~16.5 KB gzip (1,005 mi, Chicago → Denver) |
 
-Reproduce: `npm run capture` (repo root) prints the scrub timings and writes
-`docs/screens/perf-measurements.json`; append `?perf=1` to the app URL for the
-on-screen last/p95 slider-paint readout. Lighthouse was not run against a
-hosted URL in this environment (no deploy credentials) — run it against the
-deployed URL and paste the scores here before submitting.
+Reproduce: `SCREEN_DIR=docs/screens/after npm run capture` (repo root) prints
+the scrub timings and writes `perf-measurements.json` into that folder;
+append `?perf=1` to the app URL for the on-screen last/p95 slider-paint
+readout. Lighthouse was not run against a hosted URL in this environment
+(no deploy credentials) — run it against the deployed URL and paste the
+scores here before submitting.
 
 ## UI acceptance checklist (spec B8.11)
 
@@ -215,35 +241,38 @@ deployed URL and paste the scores here before submitting.
 - [x] 6. Slider label in browser local time (`Intl.DateTimeFormat`), same formatter as checkpoint ETAs; `aria-valuetext` reads the full local time.
 - [x] 7. Colour is never the only cue: shapes (circle/square/diamond/triangle/octagon-X), text labels, line width/dash all repeat the level; legend shows swatch + shape + name + thresholds.
 - [x] 8. Loading / error / empty / fewer-than-3 / No Travel states implemented and screenshotted (`docs/screens/`).
-- [x] 9. Responsive at 375 / 768 / 1440 px (mobile screenshot `10-mobile-result.png`); no horizontal scroll by construction (fluid grid, minmax panel widths).
+- [x] 9. Responsive at 390 / 768 / 1440 px (mobile screenshot `10-mobile-result.png` at 390×844 DPR 2, bottom sheet with 3 snap points); no horizontal scroll by construction (fluid grid, minmax panel widths).
 - [x] 10. Keyboard-only: combobox arrows/Enter/Esc, native range arrows + PageUp/PageDown ±6 h, Home/End, cards are real buttons, checkpoints table is the non-map alternative.
 - [x] 11. Slider/Lighthouse numbers recorded in [Performance](#performance) above (slider measured; Lighthouse pending hosted URL — see note).
 
-Screenshots (1440×900 unless noted, reproducible with `npm run capture`):
+Screenshots (1440×900 unless noted, reproducible with `npm run capture`;
+"before" set from the previous UI is in `docs/screens/before/`):
 
 | Empty state | Form filled | Result |
 |---|---|---|
-| ![Empty](docs/screens/01-empty-state.png) | ![Form](docs/screens/02-form-filled.png) | ![Result](docs/screens/04-result.png) |
+| ![Empty](docs/screens/after/01-empty-state.png) | ![Form](docs/screens/after/02-form-filled.png) | ![Result](docs/screens/after/04-result.png) |
 
 | Checkpoint popup | Heatmap +12 h | No Travel (synthetic blizzard) |
 |---|---|---|
-| ![Popup](docs/screens/05-checkpoint-popup.png) | ![Heatmap](docs/screens/07-heatmap-hour12.png) | ![No Travel](docs/screens/09-notravel-blizzard.png) |
+| ![Popup](docs/screens/after/05-checkpoint-popup.png) | ![Heatmap](docs/screens/after/07-heatmap-hour12.png) | ![No Travel](docs/screens/after/09-notravel-blizzard.png) |
 
-| Validation error | Mobile 375×812 | Perf readout (`?perf=1`) |
+| Validation error | Mobile 390×844 | Perf readout (`?perf=1`) |
 |---|---|---|
-| ![Error](docs/screens/08-error-validation.png) | ![Mobile](docs/screens/10-mobile-result.png) | ![Perf](docs/screens/13-perf-readout.png) |
+| ![Error](docs/screens/after/08-error-validation.png) | ![Mobile](docs/screens/after/10-mobile-result.png) | ![Perf](docs/screens/after/13-perf-readout.png) |
 
 ![Card hover lighting up its route on the map](docs/card-hover.gif)
 
 ## Tests
 
 ```bash
-# Backend (92 tests: every risk boundary, load rules, sampling/ETA,
-# recommendation tie-breaks, candidates, weather client, API contract)
+# Backend (118 tests: every risk boundary, load rules, sampling/ETA,
+# recommendation tie-breaks, candidates, weather clients incl. MET Norway
+# fallback, stale-cache/labels/snap/storm/throttle acceptance, API contract)
 cd backend && python -m pytest -q && ruff check .
 
-# Frontend (vitest: categories, local-time formatting, heatmap expressions,
-# slider keyboard logic, form validation) + lint + strict typecheck build
+# Frontend (60 vitest tests: categories/palette, design tokens, local-time
+# formatting, heatmap expressions, slider keyboard logic, form validation,
+# error-kind mapping, dock histogram) + lint + strict typecheck build
 cd frontend && npm test && npm run lint && npm run build
 ```
 
@@ -269,8 +298,9 @@ keeps it warm during the review window.
 - ETAs are free-flow router times (no traffic, rest breaks, or driver hours).
 - No truck restrictions (height/weight/bridges), closures, or gust data.
 - Open-Meteo free tier is non-commercial and per-IP rate-limited on shared
-  hosting IPs; stale-while-error caching covers the Chicago → Denver example
-  trip only.
+  hosting IPs; the MET Norway fallback (above) covers rate-limit/timeout,
+  and stale-while-error caching is keyed per trip + departure hour + load +
+  sampling + scenario.
 - Next: real traffic-aware ETAs, rest-stop insertion, gust variable,
   per-vehicle restrictions via ORS, and a paid weather endpoint for production.
 

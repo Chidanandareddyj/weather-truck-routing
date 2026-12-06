@@ -203,6 +203,12 @@ async function main() {
 
   // checkpoint popup: scan hovers along the A->B marker line (the fitted
   // route runs roughly between them), then a finer grid fallback.
+  // Zoom in first: below zoom 6 only High+ / worst checkpoints render, so
+  // hover targets are near-invisible at country zoom.
+  for (let i = 0; i < 3; i++) {
+    await page.getByRole('button', { name: /Zoom in/i }).first().click().catch(() => undefined);
+    await page.waitForTimeout(500);
+  }
   const canvas = page.locator('.map-canvas');
   const box = await canvas.boundingBox();
   let popupFound = false;
