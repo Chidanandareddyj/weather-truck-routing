@@ -1,38 +1,87 @@
-/* Design tokens — single source of truth for color, radius, shadow. */
+/* Design tokens — single source of truth for color, radius, shadow, motion.
+   Dark-only palette (ui-upgrade). Map paint hexes live only in
+   src/lib/mapColors.ts and must mirror the values below. */
 :root {
-  --panel: #f7f8fa;
-  --panel-card: #ffffff;
-  --text: #1b2733;
-  --text-muted: #54626f;
-  --accent: #12263a;
-  --accent-text: #ffffff;
-  --border: #d8dee6;
-  --border-strong: #aebccb;
-  --danger-bg: #fdf0f0;
-  --danger-border: #e3a3a3;
-  --danger-text: #8f1d23;
+  --bg: #0A0E13;
+  --surface-1: #10161D;
+  --surface-2: #161E27;
+  --surface-3: #1D2732;
+  --line: #25313E;
+  --line-strong: #34424F;
+  --text: #E7ECF2;
+  --text-2: #A3AFBD;
+  --text-3: #6E7C8C;
+  --accent: #C8F03C;
+  --accent-ink: #0A0E13;
+  --accent-soft: rgba(200,240,60,0.14);
+  --info: #7CC4FF;
+  --risk-0: #3FB8AF;
+  --risk-1: #E9B949;
+  --risk-2: #F2862B;
+  --risk-3: #E5484D;
+  --risk-4: #C93FD6;
+  --nodata: #4A5664;
 
-  --risk-0: #2c7fb8; /* Low */
-  --risk-1: #fec44f; /* Moderate */
-  --risk-2: #f58220; /* High */
-  --risk-3: #c0262d; /* Severe */
-  --risk-4: #2b1b4d; /* No Travel */
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
 
-  --route-gray: #7a8794;
-  --focus-ring: #12263a;
+  /* Radius */
+  --radius-chip: 6px;
+  --radius-card: 10px;
+  --radius-panel: 14px;
 
-  --radius: 10px;
-  --radius-sm: 6px;
-  --shadow-card: 0 1px 2px rgba(18, 38, 58, 0.08), 0 4px 14px rgba(18, 38, 58, 0.07);
-  --shadow-pop: 0 6px 24px rgba(18, 38, 58, 0.22);
-
-  --header-h: 56px;
-  --panel-w: 420px;
+  /* Layout */
+  --topbar-h: 52px;
+  --header-h: var(--topbar-h);
+  --panel-w: 400px;
   --tap-min: 44px;
+
+  /* Motion */
+  --dur-hover: 120ms;
+  --dur-panel: 200ms;
+  --dur-fit: 700ms;
+  --dur-shimmer: 1.2s;
+  --ease: cubic-bezier(0.2,0.8,0.2,1);
+
+  /* Glass / surfaces */
+  --glass-bg: rgba(16,22,29,0.86);
+
+  /* Shadows (kept for not-yet-migrated code) */
+  --shadow-card: 0 1px 2px rgba(5,8,11,0.45), 0 4px 14px rgba(5,8,11,0.35);
+  --shadow-pop: 0 6px 24px rgba(5,8,11,0.55);
+
+  /* Legacy aliases so other not-yet-migrated code doesn't break */
+  --panel: var(--surface-1);
+  --panel-card: var(--surface-2);
+  --text-muted: var(--text-2);
+  --border: var(--line);
+  --border-strong: var(--line-strong);
+  --accent-text: var(--accent-ink);
+  --danger-bg: rgba(229,72,77,0.16);
+  --danger-border: var(--risk-3);
+  --danger-text: var(--risk-3);
+  --route-gray: var(--text-3);
+  --focus-ring: var(--accent);
+  --radius: var(--radius-card);
+  --radius-sm: var(--radius-chip);
 }
 
 @media (max-width: 1023px) {
   :root {
     --panel-w: 360px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-hover: 0ms;
+    --dur-panel: 0ms;
+    --dur-fit: 0ms;
+    --dur-shimmer: 0s;
   }
 }

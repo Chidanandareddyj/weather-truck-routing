@@ -41,7 +41,7 @@ describe('category defs', () => {
     expect(new Set(CATEGORIES.map((c) => c.color)).size).toBe(5);
   });
   it('matches the spec palette/shapes/widths exactly', () => {
-    expect(CATEGORIES.map((c) => c.color)).toEqual(['#2C7FB8', '#FEC44F', '#F58220', '#C0262D', '#2B1B4D']);
+    expect(CATEGORIES.map((c) => c.color)).toEqual(['#3FB8AF', '#E9B949', '#F2862B', '#E5484D', '#C93FD6']);
     expect(CATEGORIES.map((c) => c.label)).toEqual(['Low', 'Moderate', 'High', 'Severe', 'No Travel']);
     expect(CATEGORIES.map((c) => c.shape)).toEqual(['circle', 'square', 'diamond', 'triangle', 'octagon-x']);
     expect(CATEGORIES.map((c) => c.lineWidth)).toEqual([4, 4, 5, 6, 6]);
@@ -54,7 +54,7 @@ describe('category defs', () => {
   });
   it('label/color helpers', () => {
     expect(categoryLabel('Severe')).toBe('Severe');
-    expect(categoryColor(4)).toBe('#2B1B4D');
+    expect(categoryColor(4)).toBe('#C93FD6');
   });
   it('nearest level word', () => {
     expect(nearestLevelWord(0.2)).toBe('Low');

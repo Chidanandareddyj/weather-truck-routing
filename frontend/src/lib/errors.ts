@@ -1,3 +1,5 @@
+import type { ErrorKind } from '../api/client';
+
 export class ApiError extends Error {
   code: string;
   status: number;
@@ -32,7 +34,7 @@ const PLAIN: Record<string, { title: string; detail: string }> = {
   },
   WEATHER_RATE_LIMITED: {
     title: 'Weather service is busy',
-    detail: 'The free weather service has hit its limit for now. Wait a few minutes and try again.',
+    detail: 'Weather provider is busy, trying backup…',
   },
   WEATHER_UNAVAILABLE: {
     title: 'Weather data is unavailable',
@@ -46,6 +48,18 @@ const PLAIN: Record<string, { title: string; detail: string }> = {
     title: 'Could not reach the server',
     detail: 'The backend may still be waking up (about 1 minute on the free tier). Wait a moment, then retry.',
   },
+  CORS_OR_NETWORK: {
+    title: "Can't reach the API from this site",
+    detail: 'Check ALLOWED_ORIGINS on the server — the browser could not reach the API (CORS/network).',
+  },
+  COLD_START: {
+    title: 'Server is waking up',
+    detail: 'The API responded slowly while starting. Wait a few seconds and retry.',
+  },
+  NO_ROUTE: {
+    title: 'No drivable route',
+    detail: 'No drivable route between these places.',
+  },
 };
 
 export function plainError(code: string, fallback?: string): { title: string; detail: string } {
@@ -55,6 +69,23 @@ export function plainError(code: string, fallback?: string): { title: string; de
       detail: fallback ?? 'Please try again. If it keeps failing, try a different trip.',
     }
   );
+}
+
+const KIND_TO_CODE: Record<ErrorKind, string> = {
+  CORS_OR_NETWORK: 'CORS_OR_NETWORK',
+  COLD_START: 'COLD_START',
+  WEATHER_RATE_LIMITED: 'WEATHER_RATE_LIMITED',
+  OTHER: 'OTHER',
+};
+
+/** Plain-language copy for a classified ErrorKind (see api/client classify fns). */
+export function plainErrorForKind(
+  kind: ErrorKind,
+  fallbackOrOpts?: string | { fallback?: string; weatherFallbackActive?: boolean },
+): { title: string; detail: string } {
+  const fallback = typeof fallbackOrOpts === 'string' ? fallbackOrOpts : fallbackOrOpts?.fallback;
+  // WEATHER_RATE_LIMITED's PLAIN detail is already the backup-provider copy.
+  return plainError(KIND_TO_CODE[kind], fallback);
 }
 
 export function isRoutesExpired(err: unknown): boolean {
