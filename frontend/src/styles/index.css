@@ -124,7 +124,11 @@ body {
 }
 .panel-inner {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
+}
+.panel-inner > * {
+  min-width: 0;
 }
 
 /* sheet handle (mobile only, see media query) */
@@ -538,7 +542,11 @@ select.text-input {
 /* ---------- Banners / error card ---------- */
 .banner-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+}
+.banner-list > * {
+  min-width: 0;
 }
 .banner-list:empty {
   display: none;
@@ -727,6 +735,7 @@ select.text-input {
 /* ---------- Results / route cards ---------- */
 .results {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 .results-head {
@@ -766,6 +775,7 @@ select.text-input {
 }
 .route-card-main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 7px;
   width: 100%;
   text-align: left;
@@ -1745,7 +1755,14 @@ input.fc-slider:disabled {
   }
   .dock-readout {
     flex: 1 1 110px;
+    min-width: 0;
     font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dock-offset {
+    display: none;
   }
   .dock-caption-row {
     flex-wrap: wrap;

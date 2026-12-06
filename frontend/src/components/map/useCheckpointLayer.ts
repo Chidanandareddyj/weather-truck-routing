@@ -34,11 +34,16 @@ function checkpointsFC(routes: ScoredRoute[]): FeatureCollection<Point, Record<s
   const feats: Array<Feature<Point, Record<string, string | number>>> = [];
   for (const r of routes) {
     const cps = r.checkpoints ?? [];
-    // Worst (max category) checkpoint(s) per route stay visible at low zoom.
+    // Only the FIRST worst-category checkpoint per route stays visible at
+    // low zoom (flagging every tie would show all checkpoints on an
+    // all-Low route).
     const worstCat = cps.reduce((m, cp) => Math.max(m, clampCategory(cp.category)), 0);
     const label = routeLabelFor(r.id, (r as ScoredWithLabel).label);
+    let worstFlagged = false;
     for (const cp of cps) {
       const cat = clampCategory(cp.category);
+      const isWorst = cat === worstCat && !worstFlagged;
+      if (isWorst) worstFlagged = true;
       feats.push({
         type: 'Feature',
         id: `${r.id}:${cp.seq}`,
@@ -48,7 +53,7 @@ function checkpointsFC(routes: ScoredRoute[]): FeatureCollection<Point, Record<s
           route_label: label,
           seq: cp.seq,
           category: cat,
-          worst: cat === worstCat ? 1 : 0,
+          worst: isWorst ? 1 : 0,
           mile: cp.mile,
           color: MAP_COLORS.risk[cat],
           beyond: cp.beyond_forecast ? 1 : 0,
