@@ -65,7 +65,7 @@ export const MAP_COLORS = {
     water: '#0A1A26',
     motorway: '#2A3541',
     road: '#1E2731',
-    label: '#A3AFBD', // --text-2, for basemap symbol/text layers
+    label: '#6E7C8C', // --text-3, for basemap symbol/text layers
     roads: {
       motorway: '#2A3541',
       trunk: '#1E2731',

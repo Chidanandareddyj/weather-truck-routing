@@ -60,12 +60,19 @@ export function muteBasemap(map: maplibregl.Map): void {
     try {
       const srcLayer = String((layer as unknown as Record<string, unknown>)['source-layer'] ?? '');
       const hay = `${layer.id} ${srcLayer}`.toLowerCase();
-      if (/poi|building/.test(hay)) {
+      if (/poi|building/.test(hay) || layer.type === 'raster') {
+        // Hide POIs/buildings and the style's shaded-relief raster (bright
+        // white terrain blobs at country zoom would fight the dark UI).
         map.setLayoutProperty(layer.id, 'visibility', 'none');
       } else if (layer.type === 'background') {
         map.setPaintProperty(layer.id, 'background-color', c.background);
       } else if (layer.type === 'fill' && /water/.test(hay)) {
         map.setPaintProperty(layer.id, 'fill-color', c.water);
+      } else if (layer.type === 'line' && /waterway/.test(hay)) {
+        map.setPaintProperty(layer.id, 'line-color', c.water);
+      } else if (layer.type === 'fill' && /land|park|wood|residential/.test(hay)) {
+        // Flatten landcover/landuse (incl. white ice-shelf/glacier fills).
+        map.setPaintProperty(layer.id, 'fill-color', c.land);
       } else if (layer.type === 'line' && /motorway/.test(hay)) {
         map.setPaintProperty(layer.id, 'line-color', c.motorway);
         map.setPaintProperty(layer.id, 'line-opacity', 0.6);
@@ -77,6 +84,7 @@ export function muteBasemap(map: maplibregl.Map): void {
         map.setPaintProperty(layer.id, 'line-opacity', 0.6);
       } else if (layer.type === 'symbol') {
         try { map.setPaintProperty(layer.id, 'text-color', c.label); } catch { /* noop */ }
+        try { map.setPaintProperty(layer.id, 'text-halo-color', c.background); } catch { /* noop */ }
       }
     } catch { /* per-layer: unknown ids/props must not break the map */ }
   }
