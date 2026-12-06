@@ -8,16 +8,16 @@ describe('heatmap expressions', () => {
     expect(exprs[0][1]).toEqual(['get', 'r0']);
     expect(exprs[17][1]).toEqual(['get', 'r17']);
     expect(exprs[48][1]).toEqual(['get', 'r48']);
-    // contains all palette colors
+    // contains all palette colors (Night Dispatch Console palette)
     const flat = JSON.stringify(exprs[0]);
-    expect(flat).toContain('#2C7FB8');
-    expect(flat).toContain('#2B1B4D');
+    expect(flat).toContain('#3FB8AF');
+    expect(flat).toContain('#C93FD6');
   });
-  it('builds 49 opacity expressions with Low faintest, No Travel strongest', () => {
+  it('builds 49 opacity expressions with Low clear, No Travel strongest', () => {
     const exprs = buildFrameOpacityExpressions();
     expect(exprs.length).toBe(49);
-    // ['match', ['get','rN'], 0,0.18, 1,0.5, 2,0.62, 3,0.72, 4,0.85, 0]
-    expect(exprs[17]).toEqual(['match', ['get', 'r17'], 0, 0.18, 1, 0.5, 2, 0.62, 3, 0.72, 4, 0.85, 0]);
+    // ['match', ['get','rN'], 0,0, 1,0.26, 2,0.36, 3,0.46, 4,0.56, 0]
+    expect(exprs[17]).toEqual(['match', ['get', 'r17'], 0, 0, 1, 0.26, 2, 0.36, 3, 0.46, 4, 0.56, 0]);
     expect(exprs[48][1]).toEqual(['get', 'r48']);
   });
   it('builds feature collection with -1 for nodata', () => {
