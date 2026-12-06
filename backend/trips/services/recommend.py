@@ -59,6 +59,26 @@ def _fmt_miles(value) -> str:
     return f"{int(v)}" if v == int(v) else f"{v:.1f}"
 
 
+def label_for_index(idx: int) -> str:
+    """Stable one-letter route label for a 0-based router/input position."""
+    idx = int(idx)
+    if 0 <= idx < 26:
+        return chr(ord("A") + idx)
+    return str(idx + 1)
+
+
+def _label_of(route: dict, fallback_index: int = 1) -> str:
+    if route.get("label"):
+        return str(route["label"])
+    display_index = route.get("display_index")
+    if display_index is not None:
+        try:
+            return label_for_index(int(display_index) - 1)
+        except (TypeError, ValueError):
+            pass
+    return label_for_index(fallback_index)
+
+
 def explain_rank(ranked: list[dict]) -> dict:
     """Assign rank/recommended and a plain-English reason per route.
 
@@ -86,11 +106,10 @@ def _first_difference_reason(first: dict, second: dict) -> str:
     sk_first = first.get("sort_key_computed") or first.get("sort_key") or []
     sk_second = second.get("sort_key_computed") or second.get("sort_key") or []
     labels = ["No Travel", "Severe", "High", "average risk", "duration"]
-    # Position of each tested route in the original (unranked) ordering is
-    # unknown here; callers pass pre-rank ids "Route 1..N" as given. The
-    # comparison label uses the second route's display position stored in
-    # ``display_index`` when present, else 2.
-    second_label = f"Route {second.get('display_index', 2)}"
+    # One stable label per route (F3): ``label`` when stored by the caller /
+    # rank_routes, else derived from the original input position stored in
+    # ``display_index`` (1-based), else the runner-up default "B".
+    second_label = f"Route {_label_of(second)}"
     for idx, label in enumerate(labels):
         if idx >= len(sk_first) or idx >= len(sk_second):
             break
@@ -125,14 +144,17 @@ def rank_routes(routes: list[dict]) -> list[dict]:
     """Sort route dicts (with sort_key_computed / sort_key) ascending.
 
     Each dict is copied, given ``rank`` and ``recommended``. Reasons are
-    attached using each route's position in the *original* list (1-based)
-    as its display label, so "Route 2" means the second route the router
-    returned.
+    attached using each route's stable label: the ``label`` already on the
+    route when present, else a letter from its position in the *original*
+    list (A = first route the router returned, B = second, ...).
+    ``display_index`` (1-based position) is kept for compatibility.
     """
     enriched = []
     for idx, route in enumerate(routes):
         item = dict(route)
         item["display_index"] = idx + 1
+        if not item.get("label"):
+            item["label"] = label_for_index(idx)
         if "sort_key_computed" not in item and "sort_key" in item:
             item["sort_key_computed"] = item["sort_key"]
         enriched.append(item)

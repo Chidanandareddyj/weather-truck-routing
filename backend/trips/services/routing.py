@@ -239,10 +239,16 @@ def mapbox_directions(coords_lng_lat):
     return routes
 
 
-def osrm_directions(origin_latlng, dest_latlng):
+def osrm_directions(origin_latlng, dest_latlng, via=None):
+    """OSRM directions, optionally through a ``via`` (lat, lng) point."""
     olat, olng = origin_latlng
     dlat, dlng = dest_latlng
-    url = f"{OSRM_DEMO}/route/v1/driving/{olng},{olat};{dlng},{dlat}"
+    coords = f"{olng},{olat}"
+    if via is not None:
+        vlat, vlng = via
+        coords += f";{vlng},{vlat}"
+    coords += f";{dlng},{dlat}"
+    url = f"{OSRM_DEMO}/route/v1/driving/{coords}"
     params = {
         "alternatives": "3",
         "overview": "full",

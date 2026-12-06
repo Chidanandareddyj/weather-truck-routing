@@ -119,6 +119,34 @@ def select_candidates(base, pool, target=3):
     return chosen
 
 
+def filter_snapped_routes(routes, origin, destination, max_miles: float = 25.0):
+    """Drop routes whose endpoints are too far from the requested places (F6).
+
+    A route is kept only when its first point is within ``max_miles`` of
+    ``origin`` and its last point within ``max_miles`` of ``destination``
+    (router snapping can otherwise silently substitute a far-away road,
+    e.g. a transatlantic "route" for an inland query). Routes with no
+    geometry are dropped.
+    """
+    kept = []
+    for route in routes or []:
+        points = route.get("geometry_points") if isinstance(route, dict) else None
+        if not points:
+            continue
+        first = (float(points[0][0]), float(points[0][1]))
+        last = (float(points[-1][0]), float(points[-1][1]))
+        if geo.haversine_miles(first, origin) > max_miles:
+            continue
+        if geo.haversine_miles(last, destination) > max_miles:
+            continue
+        kept.append(route)
+    return kept
+
+
+# Short alias used by views/tests.
+snapped_routes = filter_snapped_routes
+
+
 def compute_via_points(base_points, trip_miles: float):
     """Via points at 35/50/65% left/right with clamp offset. Returns list of
     (lat,lng) in order [35L,35R,50L,50R,65L,65R] interleaving handled by caller."""
@@ -182,7 +210,22 @@ def fetch_candidates(origin, destination):
             if not osrm_routes:
                 raise RoutingUnavailable("No routing provider returned a route")
             base = osrm_routes[0]
-            chosen = select_candidates(base, osrm_routes[1:], target=3)
+            pool = list(osrm_routes)
+            chosen = select_candidates(base, pool[1:], target=3)
+            # F5: OSRM alternatives often collapse to one distinct road.
+            # Detour through via-points (first route per via) to reach 3.
+            if len(chosen) < 3:
+                vias = compute_via_points(base["geometry_points"], base["distance_mi"])
+                for via in vias:
+                    if len(select_candidates(base, [c for c in pool if c is not base], target=3)) >= 3:
+                        break
+                    try:
+                        via_routes = routing.osrm_directions(origin, destination, via=via)
+                    except (RoutingUnavailable, RoutingTimeout):
+                        continue
+                    if via_routes:
+                        pool.append(via_routes[0])
+                chosen = select_candidates(base, [c for c in pool if c is not base], target=3)
             return chosen, "osrm", _finalize(chosen, warnings)
         raise RoutingUnavailable("ORS returned no route")
 

@@ -50,7 +50,7 @@ def test_reason_names_first_differing_key():
     a = _route("r1", severe=0)
     b = _route("r2", severe=12)
     ranked = rank_routes([a, b])
-    assert ranked[0]["reason"] == "0 Severe mi vs 12 on Route 2"
+    assert ranked[0]["reason"] == "0 Severe mi vs 12 on Route B"
 
 
 @pytest.mark.parametrize(
