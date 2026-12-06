@@ -1,4 +1,4 @@
-// @ts-ignore -- @types/node is not installed (tsconfig types is restricted); vitest runs in node so this resolves at runtime.
+// @ts-expect-error -- @types/node is not installed (tsconfig types is restricted); vitest runs in node so this resolves at runtime.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { CATEGORIES } from './categories';

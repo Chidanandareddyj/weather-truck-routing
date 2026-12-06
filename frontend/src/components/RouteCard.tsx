@@ -1,7 +1,8 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import type { ScoredRoute } from '../api/types';
-import { CATEGORIES, categoryDef, nearestLevelWord } from '../lib/categories';
-import { formatDurationHm, formatLocalDateTime, formatLocalTime } from '../lib/time';
+import { categoryDef, clampCategory, nearestLevelWord } from '../lib/categories';
+import { browserTimeZone, formatDurationHm, formatLocalDateTime, formatLocalTime, parseDate } from '../lib/time';
+import { routeLabel } from './panel/useTripRunner';
 
 interface Props {
   route: ScoredRoute;
@@ -13,58 +14,112 @@ interface Props {
   onCheckpointHover: (cp: { routeId: string; seq: number } | null) => void;
 }
 
-function ShapeGlyph({ index, size = 12 }: { index: number; size?: number }) {
-  const s = size;
-  if (index === 1) return <span aria-hidden="true" style={{ display: 'inline-block', width: s, height: s, background: 'currentColor' }} />;
-  if (index === 2)
+export function ShapeGlyph({ index }: { index: number }) {
+  if (index === 4) {
     return (
-      <span aria-hidden="true" style={{ display: 'inline-block', width: s, height: s, background: 'currentColor', transform: 'rotate(45deg)' }} />
+      <span className="shape-glyph shape-4" aria-hidden="true">
+        <span>✕</span>
+      </span>
     );
-  if (index === 3)
-    return (
-      <span aria-hidden="true" style={{ display: 'inline-block', width: 0, height: 0, borderLeft: `${s / 2}px solid transparent`, borderRight: `${s / 2}px solid transparent`, borderBottom: `${s}px solid currentColor`, verticalAlign: 'middle' }} />
-    );
-  if (index === 4)
-    return <span aria-hidden="true" style={{ fontWeight: 900, lineHeight: 1 }}>⬢✕</span>;
-  return (
-    <span aria-hidden="true" style={{ display: 'inline-block', width: s, height: s, borderRadius: '50%', background: 'currentColor' }} />
-  );
+  }
+  return <span className={`shape-glyph shape-${index}`} aria-hidden="true" />;
 }
 
 export function CategoryChip({ category }: { category: string | number }) {
   const def = categoryDef(category);
   return (
-    <span
-      className="cat-chip"
-      style={{ background: def.color, color: def.chipText }}
-    >
+    <span className={`cat-chip cat-chip-${def.index}`}>
       <ShapeGlyph index={def.index} />
       {def.label}
     </span>
   );
 }
 
-/** Miles with a tenth when small, so a >0 value never displays as "0 mi". */
 function fmtMiles(v: number): string {
   return v > 0 && v < 10 ? v.toFixed(1) : String(Math.round(v));
+}
+
+/** Short local time without the zone abbreviation (zone is stated once). */
+function shortTime(input: string | Date | null | undefined): string {
+  const d = parseDate(input);
+  if (!d) return '—';
+  return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(d);
+}
+
+function cleanSummary(s: string): string {
+  return (s || '—').replace(/^via\s+via\s+/i, 'via ');
+}
+
+interface StripSeg {
+  key: string;
+  pct: number;
+  cat: number;
+}
+
+export function RiskStrip({ route, small = false }: { route: ScoredRoute; small?: boolean }) {
+  const rm = route.risk_miles ?? { low: 0, moderate: 0, high: 0, severe: 0, no_travel: 0 };
+  const total = route.distance_mi || 1;
+  const cps = [...(route.checkpoints ?? [])].sort((a, b) => a.mile - b.mile);
+
+  let segs: StripSeg[];
+  if (cps.length > 0) {
+    // Owned miles: each checkpoint owns the miles since the previous one.
+    segs = [];
+    let prev = 0;
+    cps.forEach((cp, i) => {
+      const to = Math.min(total, Math.max(prev, cp.mile));
+      const pct = ((to - prev) / total) * 100;
+      if (pct > 0) segs.push({ key: `cp-${i}`, pct, cat: clampCategory(cp.category) });
+      prev = to;
+    });
+    if (prev < total) {
+      const last = clampCategory(cps[cps.length - 1].category);
+      segs.push({ key: 'tail', pct: ((total - prev) / total) * 100, cat: last });
+    }
+  } else {
+    const miles = [rm.low ?? 0, rm.moderate ?? 0, rm.high ?? 0, rm.severe ?? 0, rm.no_travel ?? 0];
+    segs = miles
+      .map((m, i) => ({ key: `risk-${i}`, pct: Math.max(0, (m / total) * 100), cat: i }))
+      .filter((s) => s.pct > 0);
+  }
+
+  const ticks: number[] = [];
+  for (let m = 100; m < total; m += 100) ticks.push((m / total) * 100);
+
+  const avg = Math.min(4, Math.max(0, route.average_risk ?? 0));
+  return (
+    <div
+      className={`risk-strip${small ? ' risk-strip-small' : ''}`}
+      role="img"
+      aria-label={`Miles by risk: Low ${Math.round(rm.low ?? 0)}, Moderate ${Math.round(rm.moderate ?? 0)}, High ${Math.round(rm.high ?? 0)}, Severe ${Math.round(rm.severe ?? 0)}, No Travel ${Math.round(rm.no_travel ?? 0)}. Average risk ${avg.toFixed(2)} of 4 (${nearestLevelWord(avg)}).`}
+    >
+      <div className="risk-strip-bar">
+        {segs.map((s) => (
+          <span
+            key={s.key}
+            className={`strip-seg risk-bg-${s.cat}${s.cat === 4 ? ' strip-hatch' : ''}`}
+            style={{ width: `${s.pct}%` }}
+          />
+        ))}
+        {ticks.map((left, i) => (
+          <span key={i} className="strip-tick" style={{ left: `${left}%` }} aria-hidden="true" />
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function RouteCardInner(p: Props) {
   const r = p.route;
   const rm = r.risk_miles ?? { low: 0, moderate: 0, high: 0, severe: 0, no_travel: 0 };
-  const total = r.distance_mi || 1;
   const avg = Math.min(4, Math.max(0, r.average_risk ?? 0));
-  const segs = [
-    { key: 'low', miles: rm.low ?? 0 },
-    { key: 'moderate', miles: rm.moderate ?? 0 },
-    { key: 'high', miles: rm.high ?? 0 },
-    { key: 'severe', miles: rm.severe ?? 0 },
-    { key: 'no_travel', miles: rm.no_travel ?? 0 },
-  ];
+  const isHero = !!r.recommended;
+  const [cpOpen, setCpOpen] = useState(false);
+  const cps = r.checkpoints ?? [];
 
   return (
     <article
-      className={`route-card${p.isSelected ? ' is-selected' : ''}${p.isHover ? ' is-hover' : ''}`}
+      className={`route-card${isHero ? ' is-hero' : ''}${p.isSelected ? ' is-selected' : ''}${p.isHover ? ' is-hover' : ''}`}
       data-route-id={r.id}
     >
       <button
@@ -77,77 +132,79 @@ function RouteCardInner(p: Props) {
         onFocus={() => p.onHover(r.id)}
         onBlur={() => p.onHover(null)}
       >
-        <span className="sr-only">Select route {r.rank}{r.recommended ? ', recommended' : ''}. </span>
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-          <strong style={{ fontSize: 16 }}>Route {r.rank}</strong>
-          {r.recommended && (
-            <span className="badge badge-rec">★ Recommended</span>
-          )}
+        <span className="sr-only">
+          Select route {routeLabel(r)}, rank {r.rank}
+          {r.recommended ? ', recommended' : ''}.{' '}
+        </span>
+        <span className="route-card-head">
+          {isHero && <span className="badge badge-rec">RECOMMENDED</span>}
+          <span className="route-name">Route {routeLabel(r)}</span>
+          <span className="rank-chip" aria-label={`Rank ${r.rank}`}>
+            #{r.rank}
+          </span>
           {p.isFastest && <span className="badge badge-fast">Fastest</span>}
           {(rm.no_travel ?? 0) > 0 && (
             <span className="badge badge-notravel">⚑ No Travel {fmtMiles(rm.no_travel)} mi</span>
           )}
-        </div>
-        <div className="hint" style={{ marginTop: 4 }}>via {r.summary || '—'}</div>
+        </span>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 16px', marginTop: 8, fontSize: 13.5 }}>
-          <span><strong>{Math.round(r.distance_mi).toLocaleString('en-US')} mi</strong></span>
+        {r.reason && <span className="route-reason">{r.reason}</span>}
+        <span className="route-summary">{cleanSummary(r.summary)}</span>
+
+        <span className="route-metrics">
+          <span>{Math.round(r.distance_mi).toLocaleString('en-US')} mi</span>
+          <span aria-hidden="true">·</span>
           <span>{formatDurationHm(r.duration_s)}</span>
-          <span aria-label={`Arrives ${formatLocalDateTime(r.arrival_eta)}`}>Arrives {formatLocalTime(r.arrival_eta)}</span>
-        </div>
+          <span aria-hidden="true">·</span>
+          <span aria-label={`Arrives ${formatLocalDateTime(r.arrival_eta)}`}>
+            Arrives {formatLocalTime(r.arrival_eta)}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            Avg risk {avg.toFixed(2)}/4 · {nearestLevelWord(avg)}
+          </span>
+        </span>
 
-        <div style={{ marginTop: 10 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
-            <span>Average risk <strong>{avg.toFixed(2)}</strong> / 4 · {nearestLevelWord(avg)}</span>
-            <span style={{ color: 'var(--text-muted)' }}>{formatLocalDateTime(r.arrival_eta)}</span>
-          </div>
-          <div className="avg-bar" role="img" aria-label={`Average risk ${avg.toFixed(2)} of 4, ${nearestLevelWord(avg)}`}>
-            <div style={{ width: `${(avg / 4) * 100}%`, background: categoryDef(Math.round(avg)).color }} />
-          </div>
-        </div>
+        <RiskStrip route={r} small={!isHero} />
 
-        <div style={{ display: 'flex', gap: 20, marginTop: 10 }}>
-          <div>
-            <div style={{ fontSize: 22, fontWeight: 800, lineHeight: 1.1 }}>{fmtMiles(rm.severe ?? 0)} mi</div>
-            <div className="hint" style={{ marginTop: 0 }}>Severe miles</div>
-          </div>
-          <div>
-            <div style={{ fontSize: 22, fontWeight: 800, lineHeight: 1.1 }}>{fmtMiles(rm.high ?? 0)} mi</div>
-            <div className="hint" style={{ marginTop: 0 }}>High miles</div>
-          </div>
-          {(rm.no_travel ?? 0) > 0 && (
-            <div>
-              <div style={{ fontSize: 22, fontWeight: 800, lineHeight: 1.1, color: 'var(--risk-4)' }}>{fmtMiles(rm.no_travel)} mi</div>
-              <div className="hint" style={{ marginTop: 0 }}>No Travel miles</div>
-            </div>
-          )}
-        </div>
+        <span className="risk-stats">
+          <span className="risk-stat">
+            <span className="risk-stat-value">{fmtMiles(rm.severe ?? 0)} mi</span>
+            <span className="risk-stat-label">Severe</span>
+          </span>
+          <span className="risk-stat">
+            <span className="risk-stat-value">{fmtMiles(rm.high ?? 0)} mi</span>
+            <span className="risk-stat-label">High</span>
+          </span>
+          <span className="risk-stat">
+            <span className="risk-stat-value">{fmtMiles(rm.no_travel ?? 0)} mi</span>
+            <span className="risk-stat-label">No Travel</span>
+          </span>
+        </span>
 
-        <div
-          className="stack-bar"
-          style={{ marginTop: 10 }}
-          role="img"
-          aria-label={`Miles by risk: Low ${Math.round(rm.low ?? 0)}, Moderate ${Math.round(rm.moderate ?? 0)}, High ${Math.round(rm.high ?? 0)}, Severe ${Math.round(rm.severe ?? 0)}, No Travel ${Math.round(rm.no_travel ?? 0)}`}
-        >
-          {segs.map((s, i) => {
-            const pct = Math.max(0, (s.miles / total) * 100);
-            return pct > 0 ? <div key={s.key} style={{ width: `${pct}%`, background: CATEGORIES[i].color }} /> : null;
-          })}
-        </div>
-
-        {r.reason && <div style={{ fontSize: 13, marginTop: 8 }}>{r.reason}</div>}
         {r.worst && (
-          <div className="hint">
-            Worst: {categoryDef(r.worst.category).label} at mile {Math.round(r.worst.mile)} · {formatLocalTime(r.worst.eta)}
-          </div>
+          <span className="route-worst">
+            Worst: {categoryDef(r.worst.category).label} at mile {Math.round(r.worst.mile)} ·{' '}
+            {formatLocalTime(r.worst.eta)}
+          </span>
         )}
       </button>
 
-      {p.isSelected && (
-        <div style={{ padding: '0 14px 12px' }}>
-          <h3 style={{ margin: '4px 0 6px', fontSize: 13 }}>Checkpoints</h3>
-          <div style={{ overflowX: 'auto' }}>
+      <div className="cp-accordion">
+        <button
+          type="button"
+          className="cp-toggle"
+          aria-expanded={cpOpen}
+          onClick={() => setCpOpen((o) => !o)}
+        >
+          Checkpoints ({cps.length}) <span aria-hidden="true" className="cp-caret">{cpOpen ? '▾' : '▸'}</span>
+        </button>
+        {cpOpen && (
+          <div className="cp-table-wrap">
             <table className="cp-table">
+              <caption className="cp-caption">
+                Times {browserTimeZone()} · free-flow ETAs
+              </caption>
               <thead>
                 <tr>
                   <th scope="col">Mile</th>
@@ -159,7 +216,7 @@ function RouteCardInner(p: Props) {
                 </tr>
               </thead>
               <tbody>
-                {(r.checkpoints ?? []).map((cp) => (
+                {cps.map((cp) => (
                   <tr
                     key={cp.seq}
                     tabIndex={0}
@@ -170,21 +227,26 @@ function RouteCardInner(p: Props) {
                     onBlur={() => p.onCheckpointHover(null)}
                   >
                     <td>{Math.round(cp.mile)}</td>
-                    <td>{formatLocalTime(cp.eta)}</td>
-                    <td><CategoryChip category={cp.category} /></td>
+                    <td>{shortTime(cp.eta)}</td>
+                    <td>
+                      <CategoryChip category={cp.category} />
+                    </td>
                     <td>{cp.wind_mph?.toFixed?.(1) ?? cp.wind_mph}</td>
                     <td>{Number(cp.rain_in_hr ?? 0).toFixed(2)}</td>
-                    <td>{Number(cp.snow_in_hr ?? 0).toFixed(2)}{cp.beyond_forecast ? ' *' : ''}</td>
+                    <td>
+                      {Number(cp.snow_in_hr ?? 0).toFixed(2)}
+                      {cp.beyond_forecast ? ' *' : ''}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            {cps.some((c) => c.beyond_forecast) && (
+              <div className="hint">* Beyond forecast horizon — last available hour used.</div>
+            )}
           </div>
-          {(r.checkpoints ?? []).some((c) => c.beyond_forecast) && (
-            <div className="hint">* Beyond forecast horizon — last available hour used.</div>
-          )}
-        </div>
-      )}
+        )}
+      </div>
     </article>
   );
 }

@@ -5,6 +5,8 @@ import { L_HEAT, STYLE_DEFAULT, STYLE_FALLBACK, muteBasemap } from './mapStyle';
 
 export interface MapApi {
   setHour: (h: number) => number;
+  zoomIn: () => void;
+  zoomOut: () => void;
 }
 
 interface Args {
@@ -63,6 +65,8 @@ export function useMapInit({ containerRef, onMapReadyRef }: Args) {
           }
           return performance.now() - t0;
         },
+        zoomIn: () => map.zoomIn(),
+        zoomOut: () => map.zoomOut(),
       });
     });
 

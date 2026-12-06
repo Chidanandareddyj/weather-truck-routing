@@ -206,7 +206,7 @@ async function main() {
   const canvas = page.locator('.map-canvas');
   const box = await canvas.boundingBox();
   let popupFound = false;
-  const markers = page.locator('.ab-marker');
+  const markers = page.locator('.map-pin, .ab-marker');
   if ((await markers.count()) >= 2 && box) {
     const a = await markers.nth(0).boundingBox();
     const b = await markers.nth(1).boundingBox();

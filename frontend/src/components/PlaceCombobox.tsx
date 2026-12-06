@@ -67,13 +67,13 @@ export default function PlaceCombobox({ id, label, value, onChange, onTouch, err
   const errId = error ? `${id}-error` : undefined;
 
   return (
-    <div>
+    <div className="place-field">
       <label className="field-label" htmlFor={id}>{label}</label>
       <div className="combo-wrap">
         <input
           id={id}
           type="text"
-          className="text-input"
+          className={`text-input${error ? ' field-invalid' : ''}`}
           role="combobox"
           aria-expanded={open}
           aria-controls={listId}
