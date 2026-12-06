@@ -61,7 +61,22 @@ def weather_unavailable(message="Weather data unavailable"):
     return ApiError("WEATHER_UNAVAILABLE", message, status.HTTP_502_BAD_GATEWAY)
 
 
+def no_route(message="No drivable route between these places."):
+    return ApiError("NO_ROUTE", message, status.HTTP_422_UNPROCESSABLE_ENTITY)
+
+
+RATE_LIMITED_MESSAGE = "Too many requests. Please try again shortly."
+
+
 def exception_handler(exc, context):
+    # DRF throttling (F9) surfaces as Throttled, not ApiError.
+    from rest_framework.exceptions import Throttled
+
+    if isinstance(exc, Throttled):
+        return Response(
+            {"code": "RATE_LIMITED", "message": RATE_LIMITED_MESSAGE},
+            status=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
     if isinstance(exc, ApiError):
         body = {"code": exc.code, "message": exc.detail_message}
         if exc.fields:

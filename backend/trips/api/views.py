@@ -15,6 +15,7 @@ from django.conf import settings
 from django.core.cache import cache
 from rest_framework import status
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from ..services import candidates as candidates_svc
@@ -30,9 +31,23 @@ from .serializers import HeatmapRequestSerializer, RoutesRequestSerializer, Scor
 
 logger = logging.getLogger(__name__)
 
-EXAMPLE_ORIGIN = (41.8781, -87.6298)  # Chicago approx
-EXAMPLE_DEST = (39.7392, -104.9903)  # Denver approx
-EXAMPLE_CACHE_KEY = "example-trip-score"
+SYNTHETIC_SCENARIOS = ("windy", "blizzard", "storm")
+METNO_WARNING = {
+    "code": "WEATHER_FALLBACK_PROVIDER",
+    "message": "Weather fallback: MET Norway (Locationforecast 2.0) — Open-Meteo was unavailable.",
+}
+
+
+class RoutesScoreThrottle(AnonRateThrottle):
+    """30/min on /routes and /score (rate from REST_FRAMEWORK settings)."""
+
+    scope = "routes_score"
+
+
+class GeocodeThrottle(AnonRateThrottle):
+    """120/min on /geocode."""
+
+    scope = "geocode"
 
 
 def _iso(dt: datetime) -> str:
@@ -55,7 +70,7 @@ def _debug_scenario(request_data):
         return None
     if not getattr(settings, "DEBUG_SCENARIOS", False):
         return None
-    if scenario not in ("windy", "blizzard"):
+    if scenario not in SYNTHETIC_SCENARIOS:
         return None
     return scenario
 
@@ -89,6 +104,7 @@ class HealthView(APIView):
 class GeocodeView(APIView):
     authentication_classes = []
     permission_classes = []
+    throttle_classes = [GeocodeThrottle]
 
     def get(self, request):
         q = (request.query_params.get("q") or "").strip()
@@ -139,10 +155,13 @@ class GeocodeView(APIView):
 # ---------------------------------------------------------------------------
 
 def _stored_route(route: dict, idx: int) -> dict:
+    # ``idx`` is 1-based (r1, r2, ...); the stable public label is the
+    # corresponding letter (A, B, C, ...) in router order.
     points = route["geometry_points"]
     simplified = geo.simplify_for_display(points, tolerance_m=50.0, max_points=3000)
     return {
         "id": f"r{idx}",
+        "label": route.get("label") or recommend_svc.label_for_index(idx - 1),
         "summary": route.get("summary", ""),
         "distance_mi": round(float(route["distance_mi"]), 3),
         "duration_s": int(round(float(route["duration_s"]))),
@@ -159,6 +178,7 @@ def _stored_route(route: dict, idx: int) -> dict:
 class RoutesView(APIView):
     authentication_classes = []
     permission_classes = []
+    throttle_classes = [RoutesScoreThrottle]
 
     def post(self, request):
         serializer = RoutesRequestSerializer(data=request.data)
@@ -204,6 +224,13 @@ class RoutesView(APIView):
         if not chosen:
             raise errors.routing_failed("No route found")
 
+        # F6 snap check: never store/serve a route whose endpoints snapped
+        # far away from the requested origin/destination (also protects
+        # candidates served from the 1 h candidate cache above).
+        chosen = candidates_svc.filter_snapped_routes(chosen, origin_pt, dest_pt)
+        if not chosen:
+            raise errors.no_route()
+
         stored = []
         public_routes = []
         for i, route in enumerate(chosen, start=1):
@@ -211,6 +238,7 @@ class RoutesView(APIView):
             stored.append(s)
             public_routes.append({
                 "id": s["id"],
+                "label": s["label"],
                 "summary": s["summary"],
                 "distance_mi": s["distance_mi"],
                 "duration_s": s["duration_s"],
@@ -248,8 +276,15 @@ class RoutesView(APIView):
 # ---------------------------------------------------------------------------
 
 def _score_routes(stored_payload, departure, load_lb, interval, scenario):
-    """Returns (scored_routes, corridor_assignment, warnings) or raises ApiError."""
+    """Returns (scored_routes, corridor_assignment, warnings, provider).
+
+    Raises ApiError on weather failures. ``provider`` is the weather
+    provider that produced the data ("synthetic" | "open-meteo" | "metno").
+    """
     routes = stored_payload["routes"]
+    fastest_route_id = None
+    if routes:
+        fastest_route_id = min(routes, key=lambda r: float(r["duration_s"]))["id"]
     # Build per-route sampling skeleton to know ETAs/window end.
     route_data = []
     max_eta = departure
@@ -287,8 +322,15 @@ def _score_routes(stored_payload, departure, load_lb, interval, scenario):
         for cp in rd["checkpoints"]:
             needed_cells.add(weather_svc.snap_cell(cp["lat"], cp["lng"], cell_deg))
 
+    # For the "storm" demo scenario the base weather is calm everywhere
+    # (storm_cells=set()); the storm itself is applied deterministically
+    # below to the fastest route's middle third, never via the heatmap
+    # geographic band used by the standalone heatmap endpoint.
+    storm_cells = set() if scenario == "storm" else None
     try:
-        series_map = weather_svc.fetch_cells(sorted(needed_cells), window_hours, scenario=scenario)
+        series_map, weather_provider = weather_svc.fetch_cells_with_provider(
+            sorted(needed_cells), window_hours, scenario=scenario, storm_cells=storm_cells
+        )
     except weather_svc.WeatherRateLimited as exc:
         raise errors.weather_rate_limited() from exc
     except weather_svc.WeatherTimeout as exc:
@@ -298,7 +340,7 @@ def _score_routes(stored_payload, departure, load_lb, interval, scenario):
 
     warnings = []
     scored = []
-    for rd in route_data:
+    for route_pos, rd in enumerate(route_data):
         route = rd["route"]
         points = rd["points"]
         cum = rd["cum"]
@@ -319,6 +361,16 @@ def _score_routes(stored_payload, departure, load_lb, interval, scenario):
             if vals is None or any(v is None for v in vals):
                 raise errors.weather_unavailable("Weather data unavailable for a checkpoint hour")
             wind, rain, snow = vals
+            if (
+                scenario == "storm"
+                and route["id"] == fastest_route_id
+                and total_mi > 0
+                and 0.33 * total_mi <= float(cp["mile"]) <= 0.66 * total_mi
+                and departure + timedelta(hours=2) <= cp["eta"] <= departure + timedelta(hours=14)
+            ):
+                # Demo storm: Severe wind (45-54 mph band) + moderate snow
+                # on the fastest route's middle third only.
+                wind, rain, snow = 50.0, 0.0, 0.8
             category, reasons = classify_checkpoint(wind, rain, snow, load_lb)
             checkpoints_out.append({
                 "seq": seq,
@@ -369,6 +421,7 @@ def _score_routes(stored_payload, departure, load_lb, interval, scenario):
 
         scored.append({
             "id": route["id"],
+            "label": route.get("label") or recommend_svc.label_for_index(route_pos),
             "summary": route.get("summary", ""),
             "distance_mi": total_mi,
             "duration_s": int(route["duration_s"]),
@@ -393,13 +446,15 @@ def _score_routes(stored_payload, departure, load_lb, interval, scenario):
             "message": "No route is clear at the forecast arrival times. "
                        "Consider changing the departure time.",
         })
-    if scenario in ("windy", "blizzard"):
+    if scenario in SYNTHETIC_SCENARIOS:
         warnings.append({
             "code": "SYNTHETIC_DEMO_WEATHER",
             "message": f"SYNTHETIC DEMO WEATHER ({scenario}) — not real forecast data.",
         })
+    if weather_provider == "metno":
+        warnings.append(dict(METNO_WARNING))
     corridor = {"cell_deg": cell_deg, "cells": [[c[0], c[1]] for c in corridor_cells]}
-    return ranked, corridor, warnings
+    return ranked, corridor, warnings, weather_provider
 
 
 def _slice_polyline(points, cum, from_mile, to_mile):
@@ -422,23 +477,56 @@ def _slice_polyline(points, cum, from_mile, to_mile):
     return deduped
 
 
-def _is_example_trip(stored_payload) -> bool:
-    try:
-        o = stored_payload["origin"]
-        d = stored_payload["destination"]
-        return (
-            abs(o["lat"] - EXAMPLE_ORIGIN[0]) < 0.6
-            and abs(o["lng"] - EXAMPLE_ORIGIN[1]) < 0.6
-            and abs(d["lat"] - EXAMPLE_DEST[0]) < 0.6
-            and abs(d["lng"] - EXAMPLE_DEST[1]) < 0.6
-        )
-    except Exception:
+def _departure_hour_iso(departure: datetime) -> str:
+    dep = departure
+    if dep.tzinfo is None:
+        dep = dep.replace(tzinfo=timezone.utc)
+    floored = dep.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    return _iso(floored)
+
+
+def _scenario_key(scenario) -> str:
+    return scenario or "real"
+
+
+def _stale_key(stored, departure, load, interval, scenario) -> str:
+    """Per-trip stale-while-error cache key (F2).
+
+    Keyed by rounded (4dp) origin/destination from the stored payload,
+    departure hour (UTC), load, sample interval and scenario (or "real"
+    for live weather), so a cached body is only ever served for the exact
+    parameters that produced it — synthetic weather is never stored under
+    or served from a real-weather key.
+    """
+    origin = stored["origin"]
+    destination = stored["destination"]
+    return (
+        f"stale-score:"
+        f"{float(origin['lat']):.4f},{float(origin['lng']):.4f}:"
+        f"{float(destination['lat']):.4f},{float(destination['lng']):.4f}:"
+        f"{_departure_hour_iso(departure)}:"
+        f"{float(load):g}:{int(interval)}:{_scenario_key(scenario)}"
+    )
+
+
+def _cached_departure_hour_matches(cached, departure) -> bool:
+    value = cached.get("departure_hour")
+    if value is None:
         return False
+    wanted = _departure_hour_iso(departure)
+    if value == wanted:
+        return True
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return False
+    return _departure_hour_iso(parsed) == wanted
 
 
 class ScoreView(APIView):
     authentication_classes = []
     permission_classes = []
+    throttle_classes = [RoutesScoreThrottle]
 
     def post(self, request):
         serializer = ScoreRequestSerializer(data=request.data)
@@ -457,12 +545,19 @@ class ScoreView(APIView):
         if stored is None:
             raise errors.routes_expired()
 
+        stale_key = _stale_key(stored, departure, load_lb, interval, scenario)
         try:
-            ranked, corridor, warnings = _score_routes(stored, departure, load_lb, interval, scenario)
+            ranked, corridor, warnings, weather_provider = _score_routes(
+                stored, departure, load_lb, interval, scenario
+            )
         except errors.ApiError as exc:
-            if exc.code == "WEATHER_RATE_LIMITED" and _is_example_trip(stored):
-                cached = cache.get(EXAMPLE_CACHE_KEY)
-                if cached is not None:
+            if exc.code == "WEATHER_RATE_LIMITED":
+                cached = cache.get(stale_key)
+                if (
+                    cached is not None
+                    and _cached_departure_hour_matches(cached, departure)
+                    and cached.get("scenario") in (_scenario_key(scenario), scenario)
+                ):
                     body = dict(cached["body"])
                     body["warnings"] = list(body.get("warnings", [])) + [{
                         "code": "STALE_WHILE_ERROR",
@@ -476,6 +571,7 @@ class ScoreView(APIView):
         for r in ranked:
             routes_out.append({
                 "id": r["id"],
+                "label": r.get("label", ""),
                 "rank": r["rank"],
                 "recommended": r["recommended"],
                 "summary": r["summary"],
@@ -491,15 +587,26 @@ class ScoreView(APIView):
                 "checkpoints": r["checkpoints"],
             })
 
+        attribution = weather_svc.ATTRIBUTION
+        if weather_provider == "metno":
+            attribution = f"{attribution}; {getattr(weather_svc, 'METNO_ATTRIBUTION', 'Weather data by MET Norway (Locationforecast 2.0)')}"
         body = {
             "recommended_route_id": recommended_id,
             "routes": routes_out,
             "corridor": corridor,
             "warnings": warnings,
-            "attribution": weather_svc.ATTRIBUTION,
+            "attribution": attribution,
         }
-        if _is_example_trip(stored):
-            cache.set(EXAMPLE_CACHE_KEY, {"body": body, "saved_at": _iso(datetime.now(timezone.utc))}, timeout=86400)
+        cache.set(
+            stale_key,
+            {
+                "body": body,
+                "saved_at": _iso(datetime.now(timezone.utc)),
+                "departure_hour": _departure_hour_iso(departure),
+                "scenario": _scenario_key(scenario),
+            },
+            timeout=86400,
+        )
         return Response(body)
 
 
@@ -530,7 +637,9 @@ class HeatmapView(APIView):
         cell_deg = data.get("cell_deg") or weather_svc.DEFAULT_CELL_DEG
         window = [start_utc + timedelta(hours=k) for k in range(49)]
         try:
-            series_map = weather_svc.fetch_cells(cells, window, scenario=scenario)
+            series_map, weather_provider = weather_svc.fetch_cells_with_provider(
+                cells, window, scenario=scenario
+            )
         except weather_svc.WeatherRateLimited as exc:
             raise errors.weather_rate_limited() from exc
         except weather_svc.WeatherTimeout as exc:
@@ -540,11 +649,15 @@ class HeatmapView(APIView):
 
         frames = heatmap_svc.build_frames(cells, series_map, start_utc, load_lb, hours=48)
         warnings = []
-        if scenario in ("windy", "blizzard"):
+        if scenario in SYNTHETIC_SCENARIOS:
             warnings.append({
                 "code": "SYNTHETIC_DEMO_WEATHER",
                 "message": f"SYNTHETIC DEMO WEATHER ({scenario}) — not real forecast data.",
             })
+        attribution = weather_svc.ATTRIBUTION
+        if weather_provider == "metno":
+            warnings.append(dict(METNO_WARNING))
+            attribution = f"{attribution}; {getattr(weather_svc, 'METNO_ATTRIBUTION', 'Weather data by MET Norway (Locationforecast 2.0)')}"
         return Response({
             "start": _iso(start_utc),
             "hours": 48,
@@ -552,4 +665,5 @@ class HeatmapView(APIView):
             "cells": [[c[0], c[1]] for c in cells],
             "frames": frames,
             "warnings": warnings,
+            "attribution": attribution,
         })

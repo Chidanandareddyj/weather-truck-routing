@@ -38,7 +38,7 @@ class ScoreRequestSerializer(serializers.Serializer):
     load_weight_lb = serializers.FloatField()
     sample_interval_miles = serializers.ChoiceField(choices=[10, 25, 50])
     debug_weather_scenario = serializers.ChoiceField(
-        choices=["windy", "blizzard"], required=False, allow_null=True
+        choices=["windy", "blizzard", "storm"], required=False, allow_null=True
     )
 
     def validate_load_weight_lb(self, value):
@@ -64,7 +64,7 @@ class HeatmapRequestSerializer(serializers.Serializer):
     load_weight_lb = serializers.FloatField()
     hours = serializers.IntegerField(required=False, default=48)
     debug_weather_scenario = serializers.ChoiceField(
-        choices=["windy", "blizzard"], required=False, allow_null=True
+        choices=["windy", "blizzard", "storm"], required=False, allow_null=True
     )
 
     def validate_load_weight_lb(self, value):
