@@ -26,6 +26,9 @@ coverage/
 # local-only build spec (contains personal submission details; not shipped)
 AGENT_BUILD_PROMPT.md
 
+design-refs/
+spotter-review-screenshots-and-references/
+
 # misc
 .DS_Store
 Thumbs.db

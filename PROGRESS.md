@@ -42,5 +42,12 @@ Open items:
 - Committed in logical commits; created public repo `Chidanandareddyj/weather-truck-routing` and pushed `main`.
 - Work hours: ~5–6h total across sessions (inherited build + verification/fix/capture passes), within the 16h budget.
 
+## Mon 7 Dec 2026 00:26 IST — UI upgrade (Night Dispatch Console) start
+- Created branch `ui-upgrade` from `origin/main`; `git update-index --chmod=+x backend/manage.py` (F1).
+- Owner's references were in `spotter-review-screenshots-and-references/` (not `design-refs/`): mirrored `references/*.png` into local `design-refs/` and reviewer screenshots into `docs/screens/before/` (the "before" set for the PR). Added `design-refs/` + `spotter-review-screenshots-and-references/` to `.gitignore` — never committed.
+- Launched 4 parallel subagents with disjoint file ownership: (1) backend F1–F9, (2) design tokens/fonts/API-types/error-kinds, (3) MapView split + square heatmap + OpenFreeMap dark muting, (4) App/panel/dock/mobile-sheet/layout. Main agent owns `scripts/capture.ts` (added `--ignore-gpu-blocklist`, `SCREEN_DIR` env for before/after, 390×844 DPR2 mobile, slider 0/24/48h, API-error + storm sections), integration, commits, PR.
+- Known spec contradiction (to document in PR): F3 route letters + new palette/heatmap opacities supersede a few old tests hard-coding "Route 2" / old hex / old opacities. Risk/sampling boundary tests stay untouched.
+- Next: collect subagents, integrate, run 92+31 original tests, capture after screenshots, perf budgets, one PR "UI upgrade: Night Dispatch Console + review fixes" (not merged).
+
 ## Remaining (Chidananda)
 - ORS key → `backend/.env`; deploy per DEPLOY.md (Vercel + Render logins); Lighthouse on hosted URL; record Loom (script in AGENT_BUILD_PROMPT.md A10); submit questionnaire. Agent does NOT submit/contact anyone.
