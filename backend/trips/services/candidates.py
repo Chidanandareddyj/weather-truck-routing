@@ -74,6 +74,26 @@ def spur_fraction(points, cum) -> float:
     return bad / len(samples)
 
 
+def _decimate(points, max_points=400):
+    """Evenly decimate a polyline to at most ``max_points`` vertices.
+
+    The spur/overlap filters are O(samples x vertices) in pure Python; on a
+    1,000-mi route with several thousand vertices that takes minutes per
+    candidate. Both filters are documented approximations, so they run on a
+    decimated geometry (endpoints preserved): ~2.5 mi spacing on a 1,000-mi
+    route still detects out-and-back spurs and 85% overlap faithfully, while
+    small test geometries (<=400 points) pass through unchanged.
+    """
+    pts = list(points)
+    if len(pts) <= max_points:
+        return pts
+    step = -(-len(pts) // max_points)  # ceil
+    out = pts[::step]
+    if out[-1] != pts[-1]:
+        out.append(pts[-1])
+    return out
+
+
 def select_candidates(base, pool, target=3):
     """Greedy selection: base first, then lowest overlap, tie lower duration."""
     chosen = [base]
@@ -86,9 +106,8 @@ def select_candidates(base, pool, target=3):
     def _spur(cand) -> float:
         key = id(cand)
         if key not in spur_cache:
-            spur_cache[key] = spur_fraction(
-                cand["geometry_points"], geo.cumulative_miles(cand["geometry_points"])
-            )
+            pts = _decimate(cand["geometry_points"])
+            spur_cache[key] = spur_fraction(pts, geo.cumulative_miles(pts))
         return spur_cache[key]
 
     # Duration filter uses overall fastest among candidates + base.
@@ -100,11 +119,11 @@ def select_candidates(base, pool, target=3):
                 continue
             if fastest and cand["duration_s"] > 1.6 * fastest:
                 continue
-            pts = cand["geometry_points"]
+            pts = _decimate(cand["geometry_points"])
             cum = geo.cumulative_miles(pts)
             if _spur(cand) > 0.05:
                 continue
-            polylines = [c["geometry_points"] for c in chosen]
+            polylines = [_decimate(c["geometry_points"]) for c in chosen]
             ov = overlap_fraction(pts, cum, polylines)
             if ov >= 0.85:
                 continue
