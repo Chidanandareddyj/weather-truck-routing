@@ -24,6 +24,7 @@ export interface PlaceInputQuery {
 export type PlaceInput = PlaceInputWithCoords | PlaceInputQuery;
 
 export interface RouteOption {
+  label: 'A' | 'B' | 'C';
   id: string;
   summary: string;
   distance_mi: number;
@@ -79,6 +80,7 @@ export interface ScoreSegmentProps {
 export type SegmentsFC = FeatureCollection<LineString, ScoreSegmentProps>;
 
 export interface ScoredRoute {
+  label: 'A' | 'B' | 'C';
   id: string;
   rank: number;
   recommended: boolean;
@@ -100,7 +102,7 @@ export interface ScoreRequest {
   departure: string;
   load_weight_lb: number;
   sample_interval_miles: 10 | 25 | 50;
-  debug_weather_scenario?: 'windy' | 'blizzard';
+  debug_weather_scenario?: 'windy' | 'blizzard' | 'storm';
 }
 
 export interface ScoreResponse {
@@ -109,6 +111,7 @@ export interface ScoreResponse {
   corridor: { cell_deg: number; cells: Array<[number, number]> };
   warnings: Array<{ code: string; message: string }>;
   attribution?: string;
+  weather_provider?: string;
 }
 
 export interface HeatmapRequest {
@@ -117,7 +120,7 @@ export interface HeatmapRequest {
   load_weight_lb: number;
   hours: number;
   cell_deg?: number;
-  debug_weather_scenario?: 'windy' | 'blizzard';
+  debug_weather_scenario?: 'windy' | 'blizzard' | 'storm';
 }
 
 export interface HeatmapResponse {
@@ -126,6 +129,7 @@ export interface HeatmapResponse {
   cell_deg: number;
   cells: Array<[number, number]>;
   frames: number[][];
+  warnings?: Array<{ code: string; message: string }>;
 }
 
 export type { CategoryIndex };

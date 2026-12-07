@@ -88,6 +88,15 @@ CORS_ALLOWED_ORIGINS = _env_list(
 )
 CORS_ALLOW_ALL_ORIGINS = False
 
+# CORS regex origins from ALLOWED_ORIGIN_REGEX (comma-separated patterns).
+# Default allows the hosted Vercel frontend and its preview deployments:
+#   ^https://weather-truck-routing(-[a-z0-9-]+)?\.vercel\.app$
+_allowed_origin_regex_env = os.environ.get("ALLOWED_ORIGIN_REGEX", "")
+if _allowed_origin_regex_env.strip():
+    CORS_ALLOWED_ORIGIN_REGEXES = _env_list("ALLOWED_ORIGIN_REGEX")
+else:
+    CORS_ALLOWED_ORIGIN_REGEXES = [r"^https://weather-truck-routing(-[a-z0-9-]+)?\.vercel\.app$"]
+
 REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
@@ -95,6 +104,13 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
     "EXCEPTION_HANDLER": "trips.api.errors.exception_handler",
     "UNAUTHENTICATED_USER": None,
+    # Per-view AnonRateThrottle scopes (see trips.api.views): 30/min on
+    # /routes + /score, 120/min on /geocode. Override via env if needed.
+    "DEFAULT_THROTTLE_RATES": {
+        "routes_score": os.environ.get("THROTTLE_ROUTES_SCORE_RATE", "30/min"),
+        "geocode": os.environ.get("THROTTLE_GEOCODE_RATE", "120/min"),
+        "anon": os.environ.get("THROTTLE_ANON_RATE", "120/min"),
+    },
 }
 
 LANGUAGE_CODE = "en-us"

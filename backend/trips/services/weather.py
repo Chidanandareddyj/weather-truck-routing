@@ -9,10 +9,15 @@ requested window; if the API rejects that, the client retries once with
 ``forecast_days=16`` (and slices client-side).
 
 Synthetic debug scenarios: when ``DEBUG_SCENARIOS=1`` and the caller passes
-``debug_weather_scenario`` of ``windy`` or ``blizzard``, weather values are
-generated locally and deterministically instead of calling Open-Meteo. This
-is a clearly synthetic demo data path only; the UI banner is the frontend's
-responsibility.
+``debug_weather_scenario`` of ``windy``, ``blizzard`` or ``storm``, weather
+values are generated locally and deterministically instead of calling
+Open-Meteo. This is a clearly synthetic demo data path only; the UI banner
+is the frontend's responsibility.
+
+Fallback: when Open-Meteo rate-limits (429) or times out, callers using
+``fetch_cells_with_provider`` may fall back to MET Norway Locationforecast
+2.0 (see ``weather_metno``); ``fetch_cells`` keeps the historical
+exception behaviour when that fallback also fails.
 """
 
 from __future__ import annotations
@@ -26,10 +31,14 @@ import httpx
 from django.conf import settings
 from django.core.cache import cache
 
+from . import geo, weather_metno
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_CELL_DEG = 0.25
 ATTRIBUTION = "Weather data by Open-Meteo.com (CC BY 4.0)"
+METNO_ATTRIBUTION = weather_metno.ATTRIBUTION
+SYNTHETIC_SCENARIOS = ("windy", "blizzard", "storm")
 
 
 class WeatherRateLimited(Exception):
@@ -80,9 +89,17 @@ def _api_key():
 # Synthetic debug scenarios (demo only)
 # ---------------------------------------------------------------------------
 
-def synthetic_series(cell, hours: list[datetime], scenario: str):
-    """Deterministic synthetic hourly values for one cell."""
+def synthetic_series(cell, hours: list[datetime], scenario: str, storm_cells=None):
+    """Deterministic synthetic hourly values for one cell.
+
+    ``storm`` is calm (~12 mph, no precip) everywhere except storm cells
+    during hour indices 2..14, which get Severe wind (50 mph / 0.8 in/hr
+    snow). When ``storm_cells`` is None the queried cell itself is treated
+    as a storm cell; pass an explicit set (possibly empty) via
+    ``_synthetic``/``fetch_cells`` to control this precisely.
+    """
     lat, lng = cell
+    is_storm_cell = True if storm_cells is None else cell in storm_cells
     out = {}
     for idx, hour in enumerate(hours):
         # Vary by latitude and hour so the map is not uniform.
@@ -93,6 +110,13 @@ def synthetic_series(cell, hours: list[datetime], scenario: str):
             wind = max(5.0, min(62.0, wind))
             rain = 0.02 * (idx % 4)
             snow = 0.0
+        elif scenario == "storm":
+            wind = 12.0 + 2.0 * phase + float(idx % 3)
+            rain = 0.0
+            snow = 0.0
+            if is_storm_cell and 2 <= idx <= 14:
+                wind = 50.0
+                snow = 0.8
         else:  # blizzard
             wind = 32.0 + 24.0 * band + 6.0 * phase + (idx % 7)
             wind = max(8.0, min(58.0, wind))
@@ -103,8 +127,31 @@ def synthetic_series(cell, hours: list[datetime], scenario: str):
     return out
 
 
-def _synthetic(cells, window_hours, scenario):
-    return {cell: synthetic_series(cell, window_hours, scenario) for cell in cells}
+def _default_storm_cells(cells):
+    """Storm band for heatmap display: cells within ~60 mi of the centre cell.
+
+    Mirrors the scoring path (views._score_routes), where the demo storm is
+    a ~120 mi wide band centred on the fastest route's midpoint — not the
+    route's whole middle third. The centre cell itself is always included,
+    so a sparse request still shows a storm.
+    """
+    ordered = sorted(dict.fromkeys(cells))
+    if not ordered:
+        return set()
+    centre = ordered[len(ordered) // 2]
+    band = {
+        cell for cell in ordered if geo.haversine_miles(centre, cell) <= 60.0
+    }
+    return band or {centre}
+
+
+def _synthetic(cells, window_hours, scenario, storm_cells=None):
+    if scenario == "storm" and storm_cells is None:
+        storm_cells = _default_storm_cells(cells)
+    return {
+        cell: synthetic_series(cell, window_hours, scenario, storm_cells=storm_cells)
+        for cell in cells
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -253,20 +300,8 @@ def chunk_cells(cells, size=50):
     return [cells[i:i + size] for i in range(0, len(cells), size)]
 
 
-def fetch_cells(cells, window_hours, scenario=None):
-    """Fetch hourly weather for cells over window_hours (list of datetimes).
-
-    Uses the 30-minute per-cell cache. Raises WeatherRateLimited /
-    WeatherUnavailable / WeatherTimeout.
-    """
-    cells = list(dict.fromkeys(cells))  # dedupe, keep order
-    if not cells or not window_hours:
-        return {c: {} for c in cells}
-    if scenario in ("windy", "blizzard"):
-        # Synthetic demo weather must never read or pollute the real cache:
-        # cached real cells for the same window would otherwise silently
-        # override the demo scenario.
-        return _synthetic(cells, window_hours, scenario)
+def _fetch_cells_open_meteo(cells, window_hours):
+    """Open-Meteo only (with the start_hour -> forecast_days fallback)."""
     # Cache lookup.
     results = {}
     missing = []
@@ -308,6 +343,48 @@ def fetch_cells(cells, window_hours, scenario=None):
         if series:  # never cache an empty series for 30 min
             cache.set(key, series, timeout=1800)
     return results
+
+
+def fetch_cells_with_provider(cells, window_hours, scenario=None, storm_cells=None):
+    """Fetch weather and report which provider produced it.
+
+    Returns ``(series_map, provider)`` where provider is ``"synthetic"``,
+    ``"open-meteo"`` or ``"metno"``. On Open-Meteo rate-limit/timeout only,
+    falls back to MET Norway; if that also fails (or yields no data), the
+    original Open-Meteo exception is re-raised.
+    """
+    cells = list(dict.fromkeys(cells))  # dedupe, keep order
+    if not cells or not window_hours:
+        return {c: {} for c in cells}, "open-meteo"
+    if scenario in SYNTHETIC_SCENARIOS:
+        # Synthetic demo weather must never read or pollute the real cache:
+        # cached real cells for the same window would otherwise silently
+        # override the demo scenario.
+        return _synthetic(cells, window_hours, scenario, storm_cells=storm_cells), "synthetic"
+    try:
+        return _fetch_cells_open_meteo(cells, window_hours), "open-meteo"
+    except (WeatherRateLimited, WeatherTimeout) as exc:
+        try:
+            fallback = weather_metno.fetch_cells(cells, window_hours)
+        except Exception:
+            raise exc
+        if fallback and any(fallback.values()):
+            return fallback, "metno"
+        raise
+
+
+def fetch_cells(cells, window_hours, scenario=None, storm_cells=None):
+    """Fetch hourly weather for cells over window_hours (list of datetimes).
+
+    Uses the 30-minute per-cell cache. Raises WeatherRateLimited /
+    WeatherUnavailable / WeatherTimeout (preserving the historical
+    behaviour: MET Norway is tried on rate-limit/timeout, and its failure
+    re-raises the original Open-Meteo exception).
+    """
+    result, _provider = fetch_cells_with_provider(
+        cells, window_hours, scenario=scenario, storm_cells=storm_cells
+    )
+    return result
 
 
 def value_at(series: dict, hour: datetime):

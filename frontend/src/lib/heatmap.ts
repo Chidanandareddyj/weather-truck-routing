@@ -1,5 +1,8 @@
 import type { FeatureCollection, Point } from 'geojson';
-import { CATEGORIES } from './categories';
+import { MAP_COLORS } from './mapColors';
+
+/** Per-category fill opacity for square heatmap cells (Low is invisible). */
+export const HEAT_OPACITIES = [0, 0.26, 0.36, 0.46, 0.56] as const;
 
 export const HEATMAP_HOURS = 48;
 export const FRAME_COUNT = 49;
@@ -30,12 +33,12 @@ export function buildCellFeatureCollection(
   return { type: 'FeatureCollection', features };
 }
 
-/** Precompute all 49 circle-color expressions: match on ["get","rN"]. */
+/** Precompute all 49 fill-color expressions: match on ["get","rN"]. */
 export function buildFrameColorExpressions(): unknown[][] {
   const transparent = 'rgba(0,0,0,0)';
   return Array.from({ length: FRAME_COUNT }, (_, h) => {
     const expr: unknown[] = ['match', ['get', `r${h}`]];
-    for (const c of CATEGORIES) expr.push(c.index, c.color);
+    MAP_COLORS.risk.forEach((color, i) => expr.push(i, color));
     expr.push(transparent);
     return expr;
   });
@@ -45,11 +48,11 @@ export function buildFrameOpacityExpressions(): unknown[][] {
   return Array.from({ length: FRAME_COUNT }, (_, h) => [
     'match',
     ['get', `r${h}`],
-    0, 0.18,
-    1, 0.5,
-    2, 0.62,
-    3, 0.72,
-    4, 0.85,
+    0, HEAT_OPACITIES[0],
+    1, HEAT_OPACITIES[1],
+    2, HEAT_OPACITIES[2],
+    3, HEAT_OPACITIES[3],
+    4, HEAT_OPACITIES[4],
     0,
   ]);
 }

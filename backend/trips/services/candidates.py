@@ -74,6 +74,26 @@ def spur_fraction(points, cum) -> float:
     return bad / len(samples)
 
 
+def _decimate(points, max_points=400):
+    """Evenly decimate a polyline to at most ``max_points`` vertices.
+
+    The spur/overlap filters are O(samples x vertices) in pure Python; on a
+    1,000-mi route with several thousand vertices that takes minutes per
+    candidate. Both filters are documented approximations, so they run on a
+    decimated geometry (endpoints preserved): ~2.5 mi spacing on a 1,000-mi
+    route still detects out-and-back spurs and 85% overlap faithfully, while
+    small test geometries (<=400 points) pass through unchanged.
+    """
+    pts = list(points)
+    if len(pts) <= max_points:
+        return pts
+    step = -(-len(pts) // max_points)  # ceil
+    out = pts[::step]
+    if out[-1] != pts[-1]:
+        out.append(pts[-1])
+    return out
+
+
 def select_candidates(base, pool, target=3):
     """Greedy selection: base first, then lowest overlap, tie lower duration."""
     chosen = [base]
@@ -86,9 +106,8 @@ def select_candidates(base, pool, target=3):
     def _spur(cand) -> float:
         key = id(cand)
         if key not in spur_cache:
-            spur_cache[key] = spur_fraction(
-                cand["geometry_points"], geo.cumulative_miles(cand["geometry_points"])
-            )
+            pts = _decimate(cand["geometry_points"])
+            spur_cache[key] = spur_fraction(pts, geo.cumulative_miles(pts))
         return spur_cache[key]
 
     # Duration filter uses overall fastest among candidates + base.
@@ -100,11 +119,11 @@ def select_candidates(base, pool, target=3):
                 continue
             if fastest and cand["duration_s"] > 1.6 * fastest:
                 continue
-            pts = cand["geometry_points"]
+            pts = _decimate(cand["geometry_points"])
             cum = geo.cumulative_miles(pts)
             if _spur(cand) > 0.05:
                 continue
-            polylines = [c["geometry_points"] for c in chosen]
+            polylines = [_decimate(c["geometry_points"]) for c in chosen]
             ov = overlap_fraction(pts, cum, polylines)
             if ov >= 0.85:
                 continue
@@ -117,6 +136,34 @@ def select_candidates(base, pool, target=3):
         chosen.append(best)
         remaining.remove(best)
     return chosen
+
+
+def filter_snapped_routes(routes, origin, destination, max_miles: float = 25.0):
+    """Drop routes whose endpoints are too far from the requested places (F6).
+
+    A route is kept only when its first point is within ``max_miles`` of
+    ``origin`` and its last point within ``max_miles`` of ``destination``
+    (router snapping can otherwise silently substitute a far-away road,
+    e.g. a transatlantic "route" for an inland query). Routes with no
+    geometry are dropped.
+    """
+    kept = []
+    for route in routes or []:
+        points = route.get("geometry_points") if isinstance(route, dict) else None
+        if not points:
+            continue
+        first = (float(points[0][0]), float(points[0][1]))
+        last = (float(points[-1][0]), float(points[-1][1]))
+        if geo.haversine_miles(first, origin) > max_miles:
+            continue
+        if geo.haversine_miles(last, destination) > max_miles:
+            continue
+        kept.append(route)
+    return kept
+
+
+# Short alias used by views/tests.
+snapped_routes = filter_snapped_routes
 
 
 def compute_via_points(base_points, trip_miles: float):
@@ -182,7 +229,22 @@ def fetch_candidates(origin, destination):
             if not osrm_routes:
                 raise RoutingUnavailable("No routing provider returned a route")
             base = osrm_routes[0]
-            chosen = select_candidates(base, osrm_routes[1:], target=3)
+            pool = list(osrm_routes)
+            chosen = select_candidates(base, pool[1:], target=3)
+            # F5: OSRM alternatives often collapse to one distinct road.
+            # Detour through via-points (first route per via) to reach 3.
+            if len(chosen) < 3:
+                vias = compute_via_points(base["geometry_points"], base["distance_mi"])
+                for via in vias:
+                    if len(select_candidates(base, [c for c in pool if c is not base], target=3)) >= 3:
+                        break
+                    try:
+                        via_routes = routing.osrm_directions(origin, destination, via=via)
+                    except (RoutingUnavailable, RoutingTimeout):
+                        continue
+                    if via_routes:
+                        pool.append(via_routes[0])
+                chosen = select_candidates(base, [c for c in pool if c is not base], target=3)
             return chosen, "osrm", _finalize(chosen, warnings)
         raise RoutingUnavailable("ORS returned no route")
 

@@ -22,7 +22,10 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const outDir = resolve(root, 'docs', 'screens');
+// SCREEN_DIR lets one script produce docs/screens/before and docs/screens/after.
+const outDir = process.env.SCREEN_DIR
+  ? resolve(root, process.env.SCREEN_DIR)
+  : resolve(root, 'docs', 'screens');
 const videoDir = resolve(root, 'docs', '.capture-video');
 mkdirSync(outDir, { recursive: true });
 mkdirSync(videoDir, { recursive: true });
@@ -66,7 +69,11 @@ async function setSlider(page: Page, hour: number) {
 }
 
 async function fillExampleAndSubmit(page: Page) {
-  await page.getByRole('button', { name: /Try example trip/i }).first().click();
+  // Old UI: "Try example trip — Chicago → Denver" button. New UI: example chip
+  // "Chicago → Denver (1,005 mi)". Accept either.
+  const chip = page.getByRole('button', { name: /Chicago.*Denver/i }).first();
+  if (await chip.count()) await chip.click();
+  else await page.getByRole('button', { name: /Try example trip/i }).first().click();
   await page.getByRole('button', { name: /Find safest route/i }).click();
   await page.locator('.route-card').first().waitFor({ state: 'visible', timeout: 180_000 });
   // heatmap frames load after scoring; wait for the slider to enable
@@ -104,7 +111,12 @@ async function webmToGif(webm: string, gif: string, tailSec = 8) {
 
 async function main() {
   const browser = await chromium.launch({
-    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+    args: [
+      '--use-gl=angle',
+      '--use-angle=swiftshader',
+      '--enable-unsafe-swiftshader',
+      '--ignore-gpu-blocklist',
+    ],
   });
 
   // ---- desktop: empty, form, loading, result, heatmap, popup, hover, perf
@@ -155,7 +167,16 @@ async function main() {
   await page.waitForTimeout(600);
   await shot(page, '06-card-hover');
 
-  // heatmap at a later hour + slider focus ring, and scrub perf measurement
+  // heatmap at 0h / 24h / 48h + slider focus ring, and scrub perf measurement
+  await setSlider(page, 0);
+  await page.waitForTimeout(500);
+  await shot(page, '07-slider-00h');
+  await setSlider(page, 24);
+  await page.waitForTimeout(500);
+  await shot(page, '07-slider-24h');
+  await setSlider(page, 48);
+  await page.waitForTimeout(500);
+  await shot(page, '07-slider-48h');
   await setSlider(page, 12);
   await page.waitForTimeout(700);
   await shot(page, '07-heatmap-hour12');
@@ -174,6 +195,17 @@ async function main() {
   measurements.scrub48HoursMs = Date.now() - sliderStart;
   const perfBox = await page.locator('.perf-box').innerText().catch(() => '');
   measurements.perfBoxAfterScrub = perfBox;
+  // Split measurements (review fix, 7 Dec 2026): paint-call p95 is the JS
+  // cost of the two setPaintProperty calls (timed inside the effect, so
+  // excluding input->effect latency); frame p95 is hour-change -> next
+  // map render and includes rasterisation (under SwiftShader that is CPU
+  // software raster). The brief's "input -> paint call" budget sits
+  // between the two numbers. A legacy single-p95 readout is recorded as
+  // paint-call only for backward compatibility.
+  const paintP95 = /paint-call p95 ([\d.]+) ms/.exec(perfBox) ?? /p95 ([\d.]+) ms/.exec(perfBox);
+  const frameP95 = /frame p95 ([\d.]+) ms/.exec(perfBox);
+  if (paintP95) measurements.paintCallP95Ms = parseFloat(paintP95[1]);
+  if (frameP95) measurements.frameP95Ms = parseFloat(frameP95[1]);
   measurements.apiRequestsDuringScrub = apiRequestsAfterHeatmap.length;
   console.log('perf box:', perfBox.replace(/\n/g, ' | '));
   console.log('api requests during scrub:', apiRequestsAfterHeatmap.length);
@@ -182,10 +214,16 @@ async function main() {
 
   // checkpoint popup: scan hovers along the A->B marker line (the fitted
   // route runs roughly between them), then a finer grid fallback.
+  // Zoom in first: below zoom 6 only High+ / worst checkpoints render, so
+  // hover targets are near-invisible at country zoom.
+  for (let i = 0; i < 3; i++) {
+    await page.getByRole('button', { name: /Zoom in/i }).first().click().catch(() => undefined);
+    await page.waitForTimeout(500);
+  }
   const canvas = page.locator('.map-canvas');
   const box = await canvas.boundingBox();
   let popupFound = false;
-  const markers = page.locator('.ab-marker');
+  const markers = page.locator('.map-pin, .ab-marker');
   if ((await markers.count()) >= 2 && box) {
     const a = await markers.nth(0).boundingBox();
     const b = await markers.nth(1).boundingBox();
@@ -277,15 +315,79 @@ async function main() {
   }
   saveMeasurements();
 
-  // ---- mobile result
+  // ---- API error state (abort /api/trips/**, expect inline error card)
   try {
-    const ctxM = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+    const ctxE = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const pageE = await ctxE.newPage();
+    await pageE.route('**/api/trips/**', (r) => r.abort('failed'));
+    await pageE.goto(BASE, { waitUntil: 'domcontentloaded' });
+    await pageE.locator('.map-canvas').waitFor({ timeout: 60_000 }).catch(() => undefined);
+    await pageE.waitForTimeout(1500);
+    const chipE = pageE.getByRole('button', { name: /Chicago.*Denver/i }).first();
+    if (await chipE.count()) await chipE.click();
+    else await pageE.getByRole('button', { name: /Try example trip/i }).first().click();
+    await pageE.getByRole('button', { name: /Find safest route/i }).click();
+    await pageE.waitForTimeout(2500);
+    await shot(pageE, '11-api-error');
+    measurements.apiErrorSectionDone = true;
+    await ctxE.close();
+  } catch (err) {
+    console.warn('api-error section failed:', String(err).slice(0, 300));
+    measurements.apiErrorSectionError = String(err).slice(0, 300);
+  }
+
+  // ---- storm demo (needs DEBUG_SCENARIOS=1 backend): slower route should win
+  try {
+    const ctxS = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const pageS = await ctxS.newPage();
+    await pageS.goto(`${BASE}/?demo=storm`, { waitUntil: 'domcontentloaded' });
+    await pageS.locator('.map-canvas').waitFor({ timeout: 60_000 });
+    await pageS.waitForTimeout(1200);
+    await fillExampleAndSubmit(pageS);
+    await pageS.waitForTimeout(2500);
+    await shot(pageS, '12-storm-result');
+    await ctxS.close();
+  } catch (err) {
+    console.warn('storm section failed:', String(err).slice(0, 300));
+    measurements.stormSectionError = String(err).slice(0, 300);
+  }
+
+  // ---- mobile (390x844, DPR 2 per upgrade brief): empty, validation,
+  // result, and the forecast dock inside the bottom sheet. The empty and
+  // validation shots are best-effort so a sheet-layout change cannot kill
+  // the previously working mobile result shot.
+  try {
+    const ctxM = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+    });
     const pageM = await ctxM.newPage();
     await pageM.goto(BASE, { waitUntil: 'domcontentloaded' });
     await pageM.locator('.map-canvas').waitFor({ timeout: 60_000 });
+    await pageM.waitForTimeout(1500);
+    await shot(pageM, '14-mobile-empty').catch(() => undefined);
+    try {
+      await pageM.getByRole('button', { name: /Find safest route/i }).click({ timeout: 10_000 });
+      await pageM.waitForTimeout(600);
+      await shot(pageM, '15-mobile-validation');
+    } catch (err) {
+      console.warn('mobile validation shot failed:', String(err).slice(0, 200));
+      measurements.mobileValidationError = String(err).slice(0, 200);
+    }
     await fillExampleAndSubmit(pageM);
     await pageM.waitForTimeout(2500);
     await shot(pageM, '10-mobile-result');
+    try {
+      await setSlider(pageM, 24);
+      await pageM.waitForTimeout(700);
+      await pageM.locator('input.fc-slider').focus({ timeout: 10_000 });
+      await shot(pageM, '16-mobile-dock');
+    } catch (err) {
+      console.warn('mobile dock shot failed:', String(err).slice(0, 200));
+      measurements.mobileDockError = String(err).slice(0, 200);
+    }
     await ctxM.close();
   } catch (err) {
     console.warn('mobile section failed:', String(err).slice(0, 300));
