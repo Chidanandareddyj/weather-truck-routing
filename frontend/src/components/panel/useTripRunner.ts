@@ -89,12 +89,13 @@ export function useTripRunner() {
   const [sheetSnap, setSheetSnap] = useState<SheetSnap>('peek');
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
   const [liveMsg, setLiveMsg] = useState('');
-  const [perf, setPerf] = useState({ last: 0, p95: 0, count: 0 });
+  const [perf, setPerf] = useState({ paintLast: 0, paintP95: 0, frameLast: 0, frameP95: 0, count: 0 });
   const [serverWarnings, setServerWarnings] = useState<Array<{ code: string; message: string }>>([]);
   const [heatError, setHeatError] = useState<string | null>(null);
   const [canZoom, setCanZoom] = useState(false);
 
   const perfSamples = useRef<number[]>([]);
+  const frameSamples = useRef<number[]>([]);
   const perfTimer = useRef<number | null>(null);
   const startedAt = useRef(0);
   const mapApiRef = useRef<MapApi | null>(null);
@@ -146,20 +147,45 @@ export function useTripRunner() {
     return shown;
   }, [form, touched, submitAttempted]);
 
+  // Perf samples are split (review fix, 7 Dec 2026): paint-call samples
+  // measure only the JS setPaintProperty calls; frame samples measure
+  // hour-change -> next map render (includes rasterisation). Reporting a
+  // single conflated "slider paint" number misattributed the SwiftShader
+  // software-raster floor to JS.
+  const flushPerf = useCallback(() => {
+    if (perfTimer.current != null) return;
+    perfTimer.current = window.setTimeout(() => {
+      perfTimer.current = null;
+      const paints = perfSamples.current;
+      const frames = frameSamples.current;
+      setPerf({
+        paintLast: paints[paints.length - 1] ?? 0,
+        paintP95: computeP95(paints),
+        frameLast: frames[frames.length - 1] ?? 0,
+        frameP95: computeP95(frames),
+        count: paints.length,
+      });
+    }, 250);
+  }, []);
+
   const onPerf = useCallback(
     (ms: number) => {
       if (!perfEnabled) return;
       perfSamples.current.push(ms);
       if (perfSamples.current.length > 300) perfSamples.current = perfSamples.current.slice(-300);
-      if (perfTimer.current == null) {
-        perfTimer.current = window.setTimeout(() => {
-          perfTimer.current = null;
-          const arr = perfSamples.current;
-          setPerf({ last: arr[arr.length - 1] ?? 0, p95: computeP95(arr), count: arr.length });
-        }, 250);
-      }
+      flushPerf();
     },
-    [perfEnabled],
+    [perfEnabled, flushPerf],
+  );
+
+  const onFrame = useCallback(
+    (ms: number) => {
+      if (!perfEnabled) return;
+      frameSamples.current.push(ms);
+      if (frameSamples.current.length > 300) frameSamples.current = frameSamples.current.slice(-300);
+      flushPerf();
+    },
+    [perfEnabled, flushPerf],
   );
 
   const onHourChange = useCallback((h: number) => setHour(h), []);
@@ -472,6 +498,7 @@ export function useTripRunner() {
     perf,
     perfEnabled,
     onPerf,
+    onFrame,
     onHourChange,
     onMapReady,
     canZoom,

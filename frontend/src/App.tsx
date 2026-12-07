@@ -184,7 +184,7 @@ export default function App() {
                   cellDeg={r.heatResp?.cell_deg ?? 0.25} hour={r.hour}
                   originPoint={r.originPoint} destPoint={r.destPoint}
                   onSelectRoute={r.handleSelect} onHoverRoute={r.setHoverId} onMapReady={r.onMapReady}
-                  fitSignal={r.fitSignal} perfEnabled={r.perfEnabled} onPerf={r.onPerf}
+                  fitSignal={r.fitSignal} perfEnabled={r.perfEnabled} onPerf={r.onPerf} onFrame={r.onFrame}
                 />
               </Suspense>
             </MapErrorBoundary>
@@ -207,7 +207,7 @@ export default function App() {
 
             {r.perfEnabled && (
               <div className="perf-box" role="status">
-                {`slider paint last ${r.perf.last.toFixed(2)} ms\np95 ${r.perf.p95.toFixed(2)} ms (${r.perf.count} samples)`}
+                {`slider paint-call last ${r.perf.paintLast.toFixed(2)} ms\npaint-call p95 ${r.perf.paintP95.toFixed(2)} ms (JS setPaintProperty x2)\nslider frame last ${r.perf.frameLast.toFixed(2)} ms\nframe p95 ${r.perf.frameP95.toFixed(2)} ms (hour change to render, incl. raster) (${r.perf.count} samples)`}
               </div>
             )}
           </div>

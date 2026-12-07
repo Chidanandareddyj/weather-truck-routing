@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { addHours, formatSliderLabel } from '../lib/time';
 import { clampHour, nextPlayHour, SLIDER_MAX } from '../lib/sliderLogic';
 import type { HourStat } from '../lib/dockHistogram';
@@ -16,15 +16,22 @@ interface Props {
   hourStats?: HourStat[] | null;
 }
 
+// Formatters are hoisted to module scope: constructing Intl.DateTimeFormat
+// is expensive (~sub-ms each) and this component re-renders on every slider
+// hour change, so building them per render added real JS cost to the scrub
+// path (review fix, 7 Dec 2026).
+const dockFormatter = new Intl.DateTimeFormat('en-US', {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+const weekdayFormatter = new Intl.DateTimeFormat('en-US', { weekday: 'short' });
+
 function dockWhen(d: Date): string {
-  return new Intl.DateTimeFormat('en-US', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).format(d);
+  return dockFormatter.format(d);
 }
 
 function localDayKey(d: Date): string {
@@ -32,7 +39,7 @@ function localDayKey(d: Date): string {
 }
 
 function weekdayShort(d: Date): string {
-  return new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(d);
+  return weekdayFormatter.format(d);
 }
 
 export default function ForecastDock(p: Props) {
@@ -70,19 +77,26 @@ export default function ForecastDock(p: Props) {
   const ariaText = p.departure ? formatSliderLabel(p.departure, p.hour) : `Hour ${p.hour}`;
 
   // Day-boundary ticks (local midnights) + labels, plus 6h minor ticks.
-  const dayTicks: Array<{ hour: number; label: string; left: number }> = [];
-  const minorTicks: number[] = [];
-  if (p.departure) {
-    dayTicks.push({ hour: 0, label: weekdayShort(p.departure), left: 0 });
-    for (let h = 1; h <= SLIDER_MAX; h++) {
-      const d = addHours(p.departure, h);
-      if (localDayKey(d) !== localDayKey(addHours(p.departure, h - 1))) {
-        dayTicks.push({ hour: h, label: weekdayShort(d), left: (h / SLIDER_MAX) * 100 });
-      } else if (h % 6 === 0 && h < SLIDER_MAX) {
-        minorTicks.push(h);
+  // Memoised on departure only: ticks do not depend on the current hour,
+  // so recomputing them on every scrub render was wasted work.
+  const departureMs = p.departure?.getTime() ?? null;
+  const { dayTicks, minorTicks } = useMemo(() => {
+    const days: Array<{ hour: number; label: string; left: number }> = [];
+    const minors: number[] = [];
+    if (departureMs != null) {
+      const departure = new Date(departureMs);
+      days.push({ hour: 0, label: weekdayShort(departure), left: 0 });
+      for (let h = 1; h <= SLIDER_MAX; h++) {
+        const d = addHours(departure, h);
+        if (localDayKey(d) !== localDayKey(addHours(departure, h - 1))) {
+          days.push({ hour: h, label: weekdayShort(d), left: (h / SLIDER_MAX) * 100 });
+        } else if (h % 6 === 0 && h < SLIDER_MAX) {
+          minors.push(h);
+        }
       }
     }
-  }
+    return { dayTicks: days, minorTicks: minors };
+  }, [departureMs]);
 
   const stats = p.hourStats ?? null;
 

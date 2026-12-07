@@ -36,6 +36,7 @@ interface Props {
   fitSignal: number;
   perfEnabled: boolean;
   onPerf?: (ms: number) => void;
+  onFrame?: (ms: number) => void;
 }
 
 /**
@@ -61,7 +62,7 @@ export default function MapView(props: Props) {
     mapRef, readyRef, styleEpoch,
     cells: props.heatmapCells, frames: props.heatmapFrames,
     show: props.showHeatmap, cellDeg: props.cellDeg, hour: props.hour,
-    isPlaying: props.isPlaying, onPerf: props.onPerf,
+    isPlaying: props.isPlaying, onPerf: props.onPerf, onFrame: props.onFrame,
   });
 
   useRouteLayers({
