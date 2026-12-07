@@ -31,7 +31,7 @@ import httpx
 from django.conf import settings
 from django.core.cache import cache
 
-from . import weather_metno
+from . import geo, weather_metno
 
 logger = logging.getLogger(__name__)
 
@@ -128,17 +128,21 @@ def synthetic_series(cell, hours: list[datetime], scenario: str, storm_cells=Non
 
 
 def _default_storm_cells(cells):
-    """Middle tercile of the requested cells (sorted), for heatmap display."""
+    """Storm band for heatmap display: cells within ~60 mi of the centre cell.
+
+    Mirrors the scoring path (views._score_routes), where the demo storm is
+    a ~120 mi wide band centred on the fastest route's midpoint — not the
+    route's whole middle third. The centre cell itself is always included,
+    so a sparse request still shows a storm.
+    """
     ordered = sorted(dict.fromkeys(cells))
     if not ordered:
         return set()
-    if len(ordered) < 3:
-        return {ordered[len(ordered) // 2]}
-    start = len(ordered) // 3
-    end = (2 * len(ordered)) // 3
-    if end <= start:
-        end = start + 1
-    return set(ordered[start:end])
+    centre = ordered[len(ordered) // 2]
+    band = {
+        cell for cell in ordered if geo.haversine_miles(centre, cell) <= 60.0
+    }
+    return band or {centre}
 
 
 def _synthetic(cells, window_hours, scenario, storm_cells=None):

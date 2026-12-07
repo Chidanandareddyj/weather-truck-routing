@@ -460,7 +460,10 @@ def test_storm_synthetic_band_and_calm_override():
     hours = [start + timedelta(hours=i) for i in range(20)]
     cells = [(39.0 + i * 0.25, -89.0) for i in range(9)]
     result = weather.fetch_cells(cells, hours, scenario="storm")
-    storm_cells = sorted(cells)[3:6]
+    # Storm band is ~120 mi wide centred on the middle cell (40.0, -89.0):
+    # cells are ~17.3 mi apart, so indices 1..7 are within 60 mi of the
+    # centre and the two edge cells (~69 mi away) stay calm.
+    storm_cells = sorted(cells)[1:8]
     for cell in storm_cells:
         assert result[cell][hours[5]][0] == 50.0
         assert result[cell][hours[0]][0] < 25  # calm outside idx 2..14
@@ -500,7 +503,12 @@ def test_storm_scenario_slower_detour_beats_fastest(client, monkeypatch):
     # The slower detour wins because the fastest route crosses the storm.
     assert scored["recommended_route_id"] == detour_id
     assert scored["recommended_route_id"] != fastest_id
-    assert by_id[fastest_id]["risk_miles"]["severe"] > 0
+    # The storm is a ~120 mi band, not the route's whole middle third:
+    # Severe miles are real but bounded (a middle-third storm on this
+    # ~212 mi route would still be ~70 mi; on a 1,005 mi route it was
+    # ~325 mi before the fix).
+    severe_mi = by_id[fastest_id]["risk_miles"]["severe"]
+    assert 0 < severe_mi <= 150
     assert by_id[detour_id]["risk_miles"]["severe"] == 0
     reason = by_id[detour_id]["reason"]
     assert "Severe mi vs" in reason
@@ -511,6 +519,13 @@ def test_storm_scenario_slower_detour_beats_fastest(client, monkeypatch):
         if cp["category"] == "Severe" and cp["wind_mph"] == 50.0
     ]
     assert storm_cps
+    # Every storm-affected checkpoint lies inside a ~120 mi wide band
+    # centred on the fastest route's midpoint.
+    total_mi = by_id[fastest_id]["distance_mi"]
+    storm_miles = [cp["mile"] for cp in storm_cps]
+    assert max(storm_miles) - min(storm_miles) <= 120
+    for mile in storm_miles:
+        assert abs(mile - total_mi / 2.0) <= 60.0 + 25  # band edge + one sample interval of owned-mile slop
 
 
 @override_settings(DEBUG_SCENARIOS=True)

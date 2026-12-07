@@ -324,8 +324,9 @@ def _score_routes(stored_payload, departure, load_lb, interval, scenario):
 
     # For the "storm" demo scenario the base weather is calm everywhere
     # (storm_cells=set()); the storm itself is applied deterministically
-    # below to the fastest route's middle third, never via the heatmap
-    # geographic band used by the standalone heatmap endpoint.
+    # below as a ~120 mi wide band centred on the fastest route's midpoint
+    # (which lies in its middle third), never via the heatmap geographic
+    # band used by the standalone heatmap endpoint.
     storm_cells = set() if scenario == "storm" else None
     try:
         series_map, weather_provider = weather_svc.fetch_cells_with_provider(
@@ -365,11 +366,13 @@ def _score_routes(stored_payload, departure, load_lb, interval, scenario):
                 scenario == "storm"
                 and route["id"] == fastest_route_id
                 and total_mi > 0
-                and 0.33 * total_mi <= float(cp["mile"]) <= 0.66 * total_mi
+                and abs(float(cp["mile"]) - total_mi / 2.0) <= 60.0
                 and departure + timedelta(hours=2) <= cp["eta"] <= departure + timedelta(hours=14)
             ):
                 # Demo storm: Severe wind (45-54 mph band) + moderate snow
-                # on the fastest route's middle third only.
+                # in a ~120 mi wide band centred on the fastest route's
+                # midpoint only (brief F7: about 120 mi wide, on the
+                # route's middle third, +2h..+14h, calm elsewhere).
                 wind, rain, snow = 50.0, 0.0, 0.8
             category, reasons = classify_checkpoint(wind, rain, snow, load_lb)
             checkpoints_out.append({
