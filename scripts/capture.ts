@@ -195,6 +195,16 @@ async function main() {
   measurements.scrub48HoursMs = Date.now() - sliderStart;
   const perfBox = await page.locator('.perf-box').innerText().catch(() => '');
   measurements.perfBoxAfterScrub = perfBox;
+  // Split measurements (review fix, 7 Dec 2026): paint-call p95 is the JS
+  // cost of the two setPaintProperty calls; frame p95 is hour-change ->
+  // next map render and includes rasterisation (SwiftShader = CPU
+  // software raster, so frame p95 here is a software-raster floor, not a
+  // JS budget measurement). A legacy single-p95 readout is recorded as
+  // paint-call only for backward compatibility.
+  const paintP95 = /paint-call p95 ([\d.]+) ms/.exec(perfBox) ?? /p95 ([\d.]+) ms/.exec(perfBox);
+  const frameP95 = /frame p95 ([\d.]+) ms/.exec(perfBox);
+  if (paintP95) measurements.paintCallP95Ms = parseFloat(paintP95[1]);
+  if (frameP95) measurements.frameP95Ms = parseFloat(frameP95[1]);
   measurements.apiRequestsDuringScrub = apiRequestsAfterHeatmap.length;
   console.log('perf box:', perfBox.replace(/\n/g, ' | '));
   console.log('api requests during scrub:', apiRequestsAfterHeatmap.length);
@@ -341,7 +351,10 @@ async function main() {
     measurements.stormSectionError = String(err).slice(0, 300);
   }
 
-  // ---- mobile result (390x844, DPR 2 per upgrade brief)
+  // ---- mobile (390x844, DPR 2 per upgrade brief): empty, validation,
+  // result, and the forecast dock inside the bottom sheet. The empty and
+  // validation shots are best-effort so a sheet-layout change cannot kill
+  // the previously working mobile result shot.
   try {
     const ctxM = await browser.newContext({
       viewport: { width: 390, height: 844 },
@@ -352,9 +365,28 @@ async function main() {
     const pageM = await ctxM.newPage();
     await pageM.goto(BASE, { waitUntil: 'domcontentloaded' });
     await pageM.locator('.map-canvas').waitFor({ timeout: 60_000 });
+    await pageM.waitForTimeout(1500);
+    await shot(pageM, '14-mobile-empty').catch(() => undefined);
+    try {
+      await pageM.getByRole('button', { name: /Find safest route/i }).click({ timeout: 10_000 });
+      await pageM.waitForTimeout(600);
+      await shot(pageM, '15-mobile-validation');
+    } catch (err) {
+      console.warn('mobile validation shot failed:', String(err).slice(0, 200));
+      measurements.mobileValidationError = String(err).slice(0, 200);
+    }
     await fillExampleAndSubmit(pageM);
     await pageM.waitForTimeout(2500);
     await shot(pageM, '10-mobile-result');
+    try {
+      await setSlider(pageM, 24);
+      await pageM.waitForTimeout(700);
+      await pageM.locator('input.fc-slider').focus({ timeout: 10_000 });
+      await shot(pageM, '16-mobile-dock');
+    } catch (err) {
+      console.warn('mobile dock shot failed:', String(err).slice(0, 200));
+      measurements.mobileDockError = String(err).slice(0, 200);
+    }
     await ctxM.close();
   } catch (err) {
     console.warn('mobile section failed:', String(err).slice(0, 300));
