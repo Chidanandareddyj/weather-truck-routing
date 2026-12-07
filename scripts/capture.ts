@@ -196,10 +196,11 @@ async function main() {
   const perfBox = await page.locator('.perf-box').innerText().catch(() => '');
   measurements.perfBoxAfterScrub = perfBox;
   // Split measurements (review fix, 7 Dec 2026): paint-call p95 is the JS
-  // cost of the two setPaintProperty calls; frame p95 is hour-change ->
-  // next map render and includes rasterisation (SwiftShader = CPU
-  // software raster, so frame p95 here is a software-raster floor, not a
-  // JS budget measurement). A legacy single-p95 readout is recorded as
+  // cost of the two setPaintProperty calls (timed inside the effect, so
+  // excluding input->effect latency); frame p95 is hour-change -> next
+  // map render and includes rasterisation (under SwiftShader that is CPU
+  // software raster). The brief's "input -> paint call" budget sits
+  // between the two numbers. A legacy single-p95 readout is recorded as
   // paint-call only for backward compatibility.
   const paintP95 = /paint-call p95 ([\d.]+) ms/.exec(perfBox) ?? /p95 ([\d.]+) ms/.exec(perfBox);
   const frameP95 = /frame p95 ([\d.]+) ms/.exec(perfBox);

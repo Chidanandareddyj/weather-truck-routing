@@ -108,10 +108,13 @@ export function useHeatmapLayer({ mapRef, readyRef, styleEpoch, cells, frames, s
 
   // Hour scrub: paint only (single paint path, timed for ?perf=1).
   // Two separate measurements (review fix, 7 Dec 2026): onPerf reports the
-  // JS paint-call time (just the two setPaintProperty calls); onFrame
-  // reports hour-change -> next map render, which additionally includes
-  // rasterisation. The old readout conflated the two, so a SwiftShader
-  // software-raster floor was reported as if it were JS paint cost.
+  // JS paint-call time (just the two setPaintProperty calls, timed inside
+  // this effect — so it excludes input->effect latency); onFrame reports
+  // hour-change -> next map render, which additionally includes style
+  // diffing and rasterisation. The old single readout was labelled
+  // "slider input -> paint", which neither number alone actually is:
+  // the budget sits between the paint-call cost and the full frame cost,
+  // so both are now reported separately.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !readyRef.current || !map.getLayer(L_HEAT)) return;

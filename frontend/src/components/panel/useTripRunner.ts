@@ -148,10 +148,11 @@ export function useTripRunner() {
   }, [form, touched, submitAttempted]);
 
   // Perf samples are split (review fix, 7 Dec 2026): paint-call samples
-  // measure only the JS setPaintProperty calls; frame samples measure
-  // hour-change -> next map render (includes rasterisation). Reporting a
-  // single conflated "slider paint" number misattributed the SwiftShader
-  // software-raster floor to JS.
+  // measure only the JS setPaintProperty calls (timed inside the effect,
+  // so excluding input->effect latency); frame samples measure
+  // hour-change -> next map render (including rasterisation). The old
+  // single "slider paint" number was labelled as input->paint but was
+  // really only the second of these, so the two are now reported apart.
   const flushPerf = useCallback(() => {
     if (perfTimer.current != null) return;
     perfTimer.current = window.setTimeout(() => {

@@ -216,20 +216,21 @@ candidate sets are cached 1 h). Numbers from `scripts/capture.ts`
 
 | Budget | Target | Measured |
 |---|---|---|
-| Slider input → paint call, p95 (full 0→48 h scrub) | < 8 ms (hard 16 ms) | **p95 17.7–19.1 ms in headless SwiftShader** (two capture runs; last paint 0.7–1.8 ms) — SwiftShader rasterizes the whole frame on CPU, so this is the software-rendering floor, not the JS paint cost (sub-ms to ~2 ms). On real GPU hardware the same single `setPaintProperty` path is expected well under budget; treat the SwiftShader p95 as not representative. |
+| Slider input → paint call, p95 (full 0→48 h scrub) | < 8 ms (hard 16 ms) | Split into the two costs it sits between (review fix, 7 Dec 2026 — the `?perf=1` readout and `perf-measurements.json` now record both): **(a) JS paint-call** (the two `setPaintProperty` calls, timed inside the effect): p95 **17.7–19.1 ms** in headless SwiftShader across two capture runs, last sample 0.7–1.8 ms — the tail spikes land while SwiftShader is rasterizing the previous frame on the same CPU, so this p95 is **not met in the emulated environment and is unverified on real GPU hardware**; **(b) full frame** (hour change → next map render, incl. raster): not yet recorded — the split readout shipped after the last capture run, so no frame p95 exists yet. Do not read (a) as a pass. |
 | Network requests during scrub/play | 0 | **0** (counted by capture across a full scrub) |
 | Initial JS before MapLibre lazy chunk | < 120 KB gzip | **72.7 KB** (index chunk; MapLibre loads lazily after first paint) |
 | Total JS | < 330 KB gzip | **297.6 KB** (72.7 KB app + 224.9 KB MapLibre chunk) |
-| Fonts | ≤ 5 woff2, < 160 KB | **5 woff2 files, 97.8 KB** (Barlow 400/600, Barlow Semi Condensed 700, IBM Plex Mono 400/500; latin subset) |
+| Fonts | ≤ 5 woff2, < 160 KB | **5 woff2 files, 97.8 KB** (Barlow 400/600, Barlow Semi Condensed 700, IBM Plex Mono 400/500; latin subset). **Spec contradiction, documented:** the type spec asks for 7 weights (Barlow 400/500/600, Semi Condensed 600/700, Plex Mono 400/500), which cannot fit in ≤5 woff2 files, and no `@fontsource-variable` packages exist for these families (checked on npm, 7 Dec 2026 — all 404), so variable fonts cannot resolve it either. Chosen compromise: 5 real weights within budget; Barlow 500 and Semi Condensed 600 are browser-synthesised from the nearest loaded weight. |
 | Click → scored cards (warm) | < 5 s | `/score` 2–5 s locally (real + synthetic, 3 routes @ 25 mi); `/routes` < 1 s warm from candidate cache |
 | `/score` response @ 25 mi | — | ~16.5 KB gzip (1,005 mi, Chicago → Denver) |
 
 Reproduce: `SCREEN_DIR=docs/screens/after npm run capture` (repo root) prints
 the scrub timings and writes `perf-measurements.json` into that folder;
-append `?perf=1` to the app URL for the on-screen last/p95 slider-paint
-readout. Lighthouse was not run against a hosted URL in this environment
-(no deploy credentials) — run it against the deployed URL and paste the
-scores here before submitting.
+append `?perf=1` to the app URL for the on-screen readout, which now
+shows paint-call and frame last/p95 separately. Lighthouse was not run
+against a hosted URL in this environment (no deploy credentials) — run
+it against the deployed URL and paste the scores here before
+submitting.
 
 ## UI acceptance checklist (spec B8.11)
 
@@ -273,6 +274,15 @@ cd backend && python -m pytest -q && ruff check .
 # Frontend (60 vitest tests: categories/palette, design tokens, local-time
 # formatting, heatmap expressions, slider keyboard logic, form validation,
 # error-kind mapping, dock histogram) + lint + strict typecheck build
+#
+# Test-suite composition (accurate version — this supersedes the PR
+# description's "92 original unchanged" line, which contradicts its own
+# deviations section): backend 118 = the original 92 with ONE superseded
+# assertion updated (test_recommend.py's route-label expectation, which F3
+# makes impossible to keep as "Route 2") + 26 new. Frontend 60 = the
+# original 31 with the superseded palette/heatmap assertions updated to
+# the new Night Dispatch values + 29 new. No risk, sampling or
+# recommendation-order test was changed.
 cd frontend && npm test && npm run lint && npm run build
 ```
 
